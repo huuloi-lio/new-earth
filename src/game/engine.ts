@@ -1,0 +1,1801 @@
+/**
+ * Bộ máy mô phỏng chính (Game Engine) cho "NEW EARTH: TÍN HIỆU CUỐI CÙNG"
+ * - Quản lý vòng lặp game 60fps, va chạm, ánh sáng, đèn pin tự chiếu sinh vật
+ * - Xử lý 10 ngày, kinh dị tăng dần (Ngày 1-3 yên bình, 4-5 hù tâm lí, 6-9 truy đuổi, 10 đêm cuối)
+ * - Tự động lưu tiến trình vào localStorage theo ngày/nhiệm vụ
+ */
+
+import {
+  MATERIALS,
+  STRUCTURE_BUILD_COSTS,
+  getDifficultyConfig,
+  getRecipeCosts,
+  type CraftRecipe,
+} from './crafting';
+import { drawJumpscare } from './jumpscare';
+import { QUESTS, STORY_LOGS, TUTORIAL_STEPS } from './quests';
+import { sound } from './sound';
+import {
+  drawCollectibles,
+  drawColonyShipLanding,
+  drawCompassArrow,
+  drawCreature,
+  drawFoodDrops,
+  drawFootsteps,
+  drawHarvestNodes,
+  drawLightingOverlay,
+  drawParticles,
+  drawPlayer,
+  drawResourceNodes,
+  drawStructure,
+  drawTargetRing,
+  drawTerrain,
+  drawTrees,
+  drawWorldProps,
+} from './sprites';
+import type {
+  Collectible,
+  Creature,
+  CreatureType,
+  DifficultyId,
+  EndingType,
+  FoodDrop,
+  FootstepMark,
+  HarvestNode,
+  HudSnapshot,
+  MaterialId,
+  Particle,
+  QuestDef,
+  ResourceNode,
+  SaveData,
+  ScreenMode,
+  Structure,
+  WorldTree,
+} from './types';
+import {
+  BASE_CENTER_X,
+  BASE_CENTER_Y,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  createInitialCollectibles,
+  createInitialCreatures,
+  createInitialFoodDrops,
+  createInitialHarvestNodes,
+  createInitialResourceNodes,
+  createInitialStructures,
+  createInitialTrees,
+  getSurfaceAt,
+  getZoneAt,
+} from './worldData';
+
+const SAVE_KEY = 'new_earth_last_signal_save_v1';
+
+function normalizeAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+export class GameEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private lightCanvas: HTMLCanvasElement;
+  private onHudUpdate: (snapshot: HudSnapshot) => void;
+
+  private rafId: number | null = null;
+  private lastTime = 0;
+  private hudEmitTimer = 0;
+  private elapsed = 0;
+
+  private screen: ScreenMode = 'TITLE';
+  private difficulty: DifficultyId = 'normal';
+  private endingType: EndingType | null = null;
+
+  // Trạng thái người chơi
+  private playerX = BASE_CENTER_X;
+  private playerY = BASE_CENTER_Y + 95;
+  private playerDir = -Math.PI / 2;
+  private flashAngle = -Math.PI / 2;
+  private health = 5;
+  private readonly maxHealth = 5;
+  private foodReserve = 0;
+  private readonly maxFoodReserve = 5;
+  private inventory: Record<MaterialId, number> = { scrap: 2, ice: 1, biomass: 1, crystal: 1 };
+  private flares = 1;
+  private hasDrill = false;
+  private repairKits = 0;
+  private batteryBoostTimer = 0;
+  private invulnTimer = 0;
+  private footstepTimer = 0;
+  private breathTimer = 0;
+  private markTimer = 0;
+  private knockVx = 0;
+  private knockVy = 0;
+
+  // Điều khiển bàn phím + cảm ứng
+  private keys = new Set<string>();
+  private touchVec = { x: 0, y: 0 };
+
+  // Camera & hiệu ứng
+  private camX = BASE_CENTER_X - 600;
+  private camY = BASE_CENTER_Y - 350;
+  private shakeTimer = 0;
+  private shakeIntensity = 0;
+  private scareFlash = 0;
+  private glitchTimer = 0;
+
+  // Jumpscare
+  private jumpscareTimer = 0;
+  private jumpscareDuration = 0.85;
+  private jumpscareCreature: CreatureType = 'stalker';
+
+  // Tiến trình thế giới
+  private day = 1;
+  private chapter = 1;
+  private questIndex = 0;
+  private atmosphere = 4;
+  private relics = 0;
+  private isNight = false;
+  private timeOfDay = 0.25;
+  private blackout = false;
+  private radiationStorm = false;
+  private radStormTimer = 0;
+  private arrowGlitch = false;
+  private lampFlicker = 1;
+  private terraformingHalted = false;
+  private hasSeenHurtHint = false;
+  private crewRescued = false;
+  private greenhouseHandprint = false;
+  private greenhouseDarkTimer = 0;
+  private finalNightTimer = 0;
+  private shipLandingProgress = 0;
+  private sideQuestsDone: string[] = [];
+
+  // Hướng dẫn & phụ đề
+  private tutorialStep = -1;
+  private tutorialTimer = 0;
+  private subtitle: string | null = null;
+  private subtitleSpeaker: string | null = null;
+  private subtitleTone: 'normal' | 'warning' | 'horror' | 'science' = 'normal';
+  private subtitleTimer = 0;
+  private progressBanner: string | null = null;
+  private progressBannerTimer = 0;
+  private choiceModal: QuestDef['optionalChoice'] | null = null;
+  private missingBuildHint: string | null = null;
+
+  // Thực thể thế giới
+  private structures: Structure[] = createInitialStructures();
+  private harvestNodes: HarvestNode[] = createInitialHarvestNodes();
+  private resourceNodes: ResourceNode[] = createInitialResourceNodes();
+  private foodDrops: FoodDrop[] = createInitialFoodDrops(10);
+  private collectibles: Collectible[] = createInitialCollectibles();
+  private trees: WorldTree[] = createInitialTrees();
+  private creatures: Creature[] = createInitialCreatures();
+  private footsteps: FootstepMark[] = [];
+  private particles: Particle[] = [];
+
+  private collectedLogIds = new Set<string>();
+  private unreadLogs = 0;
+  private lastWhisperTimer = 14;
+  private ambientScareTimer = 22;
+
+  constructor(canvas: HTMLCanvasElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
+    this.canvas = canvas;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Không thể khởi tạo Canvas 2D');
+    this.ctx = context;
+    this.lightCanvas = document.createElement('canvas');
+    this.onHudUpdate = onHudUpdate;
+
+    this.seedStrangeMarks();
+    this.handleResize();
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+  }
+
+  public startLoop(): void {
+    if (this.rafId !== null) return;
+    this.lastTime = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+      this.lastTime = now;
+      this.update(dt);
+      this.render();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+    this.emitHud();
+  }
+
+  public destroy(): void {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    sound.stopSpeech();
+  }
+
+  private handleResize = (): void => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.canvas.width = Math.floor(w * dpr);
+    this.canvas.height = Math.floor(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    const k = e.key.toLowerCase();
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+      e.preventDefault();
+    }
+    this.keys.add(k);
+
+    if (this.screen === 'PLAYING' && !this.choiceModal) {
+      if (k === ' ' || k === 'e' || k === 'enter') {
+        this.performAction();
+      } else if (k === 'f' || k === 'h') {
+        this.consumeFood();
+      } else if (k === 'q') {
+        this.useFlare();
+      } else if (k === 'escape' || k === 'p') {
+        this.setScreen('PAUSED');
+      }
+    } else if (this.screen === 'PAUSED' && (k === 'escape' || k === 'p')) {
+      this.setScreen('PLAYING');
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.key.toLowerCase());
+  };
+
+  public setTouchMove(x: number, y: number): void {
+    this.touchVec.x = x;
+    this.touchVec.y = y;
+  }
+
+  public setDifficulty(id: DifficultyId): void {
+    this.difficulty = id;
+    this.emitHud();
+  }
+
+  public getDifficulty(): DifficultyId {
+    return this.difficulty;
+  }
+
+  public setScreen(mode: ScreenMode): void {
+    this.screen = mode;
+    if (mode === 'PLAYING') {
+      sound.unlock();
+    }
+    this.emitHud();
+  }
+
+  public startNewGame(skipIntro = false): void {
+    sound.unlock();
+    this.resetWorldState();
+    if (skipIntro) {
+      this.screen = 'PLAYING';
+      this.beginTutorial();
+    } else {
+      this.screen = 'INTRO';
+    }
+    this.emitHud();
+  }
+
+  public finishIntro(): void {
+    this.screen = 'PLAYING';
+    this.beginTutorial();
+    this.showBanner('NGÀY 1 · HẠ CÁNH');
+    this.emitHud();
+  }
+
+  private beginTutorial(): void {
+    this.tutorialStep = 0;
+    this.tutorialTimer = 5.5;
+    this.showSubtitle(TUTORIAL_STEPS[0], 'HƯỚNG DẪN', 'normal', 5.2, true);
+  }
+
+  public skipTutorial(): void {
+    this.tutorialStep = -1;
+    this.subtitle = null;
+    this.subtitleTimer = 0;
+    sound.stopSpeech();
+    this.emitHud();
+  }
+
+  public resetWorldState(): void {
+    const diff = getDifficultyConfig(this.difficulty);
+    this.day = 1;
+    this.chapter = 1;
+    this.questIndex = 0;
+    this.atmosphere = 4;
+    this.relics = 0;
+    this.health = 5;
+    this.foodReserve = this.difficulty === 'easy' ? 2 : 1;
+    this.inventory =
+      this.difficulty === 'easy'
+        ? { scrap: 3, ice: 2, biomass: 2, crystal: 2 }
+        : this.difficulty === 'normal'
+          ? { scrap: 2, ice: 1, biomass: 1, crystal: 1 }
+          : { scrap: 1, ice: 0, biomass: 0, crystal: 0 };
+    this.flares = this.difficulty === 'easy' ? 2 : 1;
+    this.hasDrill = false;
+    this.repairKits = 0;
+    this.batteryBoostTimer = 0;
+    this.missingBuildHint = null;
+    this.isNight = false;
+    this.timeOfDay = 0.25;
+    this.blackout = false;
+    this.radiationStorm = false;
+    this.radStormTimer = 0;
+    this.arrowGlitch = false;
+    this.lampFlicker = 1;
+    this.terraformingHalted = false;
+    this.hasSeenHurtHint = false;
+    this.crewRescued = false;
+    this.greenhouseHandprint = false;
+    this.greenhouseDarkTimer = 0;
+    this.finalNightTimer = 0;
+    this.shipLandingProgress = 0;
+    this.endingType = null;
+    this.choiceModal = null;
+    this.sideQuestsDone = [];
+    this.collectedLogIds.clear();
+    this.unreadLogs = 0;
+
+    this.playerX = BASE_CENTER_X;
+    this.playerY = BASE_CENTER_Y + 95;
+    this.playerDir = -Math.PI / 2;
+    this.invulnTimer = 0;
+    this.jumpscareTimer = 0;
+    this.scareFlash = 0;
+    this.glitchTimer = 0;
+
+    this.structures = createInitialStructures();
+    this.harvestNodes = createInitialHarvestNodes();
+    this.resourceNodes = createInitialResourceNodes();
+    this.foodDrops = createInitialFoodDrops(diff.foodDropBonus);
+    this.collectibles = createInitialCollectibles();
+    this.trees = createInitialTrees();
+    this.creatures = createInitialCreatures();
+    this.particles = [];
+    this.footsteps = [];
+    this.seedStrangeMarks();
+    this.saveProgress();
+  }
+
+  private seedStrangeMarks(): void {
+    // Dấu chân lạ dài trên băng phía Bắc căn cứ
+    for (let i = 0; i < 6; i++) {
+      this.footsteps.push({
+        x: 1855 + Math.sin(i * 0.7) * 14,
+        y: 1125 - i * 24,
+        angle: -Math.PI / 2 + 0.12,
+        age: -99999, // không biến mất
+        strange: true,
+      });
+    }
+  }
+
+  public hasSave(): boolean {
+    try {
+      return Boolean(localStorage.getItem(SAVE_KEY));
+    } catch {
+      return false;
+    }
+  }
+
+  public saveProgress(): void {
+    try {
+      const data: SaveData = {
+        difficulty: this.difficulty,
+        day: this.day,
+        chapter: this.chapter,
+        questIndex: this.questIndex,
+        atmosphere: this.atmosphere,
+        relics: this.relics,
+        health: this.health,
+        foodReserve: this.foodReserve,
+        inventory: { ...this.inventory },
+        hasDrill: this.hasDrill,
+        flares: this.flares,
+        repairKits: this.repairKits,
+        collectedLogIds: Array.from(this.collectedLogIds),
+        collectedIds: this.collectibles.filter((c) => c.collected).map((c) => c.id),
+        builtStructureIds: this.structures.filter((s) => s.built).map((s) => s.id),
+        terraformingHalted: this.terraformingHalted,
+        hasSeenTutorial: this.tutorialStep === -1,
+        hasSeenHurtHint: this.hasSeenHurtHint,
+        sideQuestsDone: this.sideQuestsDone,
+        timestamp: Date.now(),
+      };
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch {
+      // Bỏ qua nếu bộ nhớ đầy
+    }
+  }
+
+  public loadSaveAndPlay(): boolean {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw) as SaveData;
+      if (data.difficulty) this.difficulty = data.difficulty;
+      this.resetWorldState();
+      this.day = data.day || 1;
+      this.chapter = data.chapter || 1;
+      this.questIndex = clamp(data.questIndex || 0, 0, QUESTS.length - 1);
+      this.atmosphere = clamp(data.atmosphere || 4, 4, 100);
+      this.relics = clamp(data.relics || 0, 0, 3);
+      this.health = Math.max(3, clamp(data.health || 5, 1, this.maxHealth));
+      this.foodReserve = clamp(data.foodReserve || 1, 0, this.maxFoodReserve);
+      if (data.inventory) this.inventory = { ...data.inventory };
+      this.hasDrill = Boolean(data.hasDrill);
+      this.flares = data.flares ?? 1;
+      this.repairKits = data.repairKits ?? 0;
+      this.terraformingHalted = Boolean(data.terraformingHalted);
+      this.hasSeenHurtHint = Boolean(data.hasSeenHurtHint);
+      this.sideQuestsDone = data.sideQuestsDone || [];
+      this.collectedLogIds = new Set(data.collectedLogIds || []);
+
+      const colSet = new Set(data.collectedIds || []);
+      for (const c of this.collectibles) {
+        c.collected = colSet.has(c.id);
+      }
+      const builtSet = new Set(data.builtStructureIds || []);
+      for (const s of this.structures) {
+        if (builtSet.has(s.id)) {
+          s.built = true;
+          s.buildProgress = 1;
+          s.active = !s.broken;
+        }
+      }
+      if (this.day >= 4) this.isNight = false;
+      if (this.day >= 10 && this.questIndex >= 34) this.isNight = true;
+
+      this.tutorialStep = -1;
+      this.playerX = BASE_CENTER_X;
+      this.playerY = BASE_CENTER_Y + 95;
+      this.screen = 'PLAYING';
+      sound.unlock();
+      this.showBanner(`NGÀY ${this.day} · TIẾP TỤC`);
+      this.emitHud();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Chơi lại từ đầu ngày/nhiệm vụ gần nhất khi hết máu */
+  public retryFromCheckpoint(): void {
+    this.health = this.maxHealth;
+    this.foodReserve = Math.max(1, this.foodReserve);
+    this.playerX = BASE_CENTER_X;
+    this.playerY = BASE_CENTER_Y + 95;
+    this.invulnTimer = 2.6;
+    this.jumpscareTimer = 0;
+    this.scareFlash = 0;
+    this.glitchTimer = 0;
+    this.blackout = false;
+    for (const c of this.creatures) {
+      c.x = c.homeX;
+      c.y = c.homeY;
+      c.state = 'dormant';
+      c.alpha = 0;
+    }
+    this.screen = 'PLAYING';
+    this.showBanner(`NGÀY ${this.day} · HỒI SINH TẠI CĂN CỨ`);
+    this.emitHud();
+  }
+
+  public markLogsRead(): void {
+    this.unreadLogs = 0;
+    this.emitHud();
+  }
+
+  public chooseEndingOption(opt: 'continue' | 'stop' | 'decipher'): void {
+    this.choiceModal = null;
+    if (opt === 'stop') {
+      this.terraformingHalted = true;
+      this.endingType = 'CHOICE';
+      this.screen = 'ENDING';
+      sound.playSealActivate();
+      this.emitHud();
+      return;
+    }
+    if (opt === 'decipher') {
+      if (this.relics >= 3) {
+        this.endingType = 'SECRET';
+        this.screen = 'ENDING';
+        sound.playSealActivate();
+        this.emitHud();
+        return;
+      } else {
+        this.showSubtitle('Cần đủ 3 Mảnh Di Vật để giải mã hoàn toàn vòng lặp.', 'HỆ THỐNG', 'warning', 4);
+      }
+    }
+    // Tiếp tục cải tạo sang Ngày 10
+    this.completeCurrentQuest();
+    this.emitHud();
+  }
+
+  private getCurrentQuest(): QuestDef {
+    return QUESTS[clamp(this.questIndex, 0, QUESTS.length - 1)];
+  }
+
+  private showSubtitle(
+    text: string,
+    speaker: string,
+    tone: 'normal' | 'warning' | 'horror' | 'science',
+    duration = 4.5,
+    speakVoice = false
+  ): void {
+    this.subtitle = text;
+    this.subtitleSpeaker = speaker;
+    this.subtitleTone = tone;
+    this.subtitleTimer = duration;
+    if (speakVoice) {
+      sound.speak(text, tone === 'horror' ? 'whisper' : tone === 'warning' ? 'serious' : 'calm');
+    }
+  }
+
+  private showBanner(text: string): void {
+    this.progressBanner = text;
+    this.progressBannerTimer = 2.8;
+  }
+
+  /** Nút HÀNH ĐỘNG duy nhất — tự làm mọi việc phù hợp theo ngữ cảnh */
+  public performAction(): void {
+    if (this.screen !== 'PLAYING' || this.choiceModal) return;
+    sound.unlock();
+
+    // 1. Ưu tiên khai thác mỏ tài nguyên nếu đứng ngay sát mỏ
+    const resNode = this.resourceNodes.find(
+      (n) => n.amount > 0 && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 62
+    );
+
+    const quest = this.getCurrentQuest();
+    const dQuest = Math.hypot(this.playerX - quest.targetX, this.playerY - quest.targetY);
+
+    // 2. Ưu tiên nhiệm vụ hiện tại nếu đang trong vòng sáng mục tiêu
+    if (dQuest <= quest.targetRadius + 32) {
+      if (quest.kind === 'choice_terra' && quest.optionalChoice) {
+        this.choiceModal = quest.optionalChoice;
+        this.emitHud();
+        return;
+      }
+      if (quest.kind === 'ending_ship') {
+        this.endingType = this.health > 0 ? 'GOOD' : 'BAD';
+        this.shipLandingProgress = 0.05;
+        this.isNight = false;
+        this.screen = 'ENDING';
+        sound.playSealActivate();
+        this.emitHud();
+        return;
+      }
+      // Ở chế độ Khó / Ác Mộng, kiểm tra nguyên liệu trước khi dựng công trình
+      if (quest.kind === 'build' && quest.structureId && !this.tryPayBuildCost(quest.structureId)) {
+        return;
+      }
+      this.completeCurrentQuest();
+      return;
+    }
+
+    // 3. Khai thác mỏ nguyên liệu (cho chế tạo kiểu Minecraft)
+    if (resNode) {
+      this.mineResourceNode(resNode);
+      return;
+    }
+
+    // 4. Thu hoạch thức ăn nếu đứng cạnh luống cây trong Nhà Kính
+    const gh = this.structures.find((s) => s.id === 'greenhouse');
+    if (gh?.built) {
+      const node = this.harvestNodes.find(
+        (n) => n.ready && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 70
+      );
+      if (node) {
+        this.harvestFoodNode(node);
+        return;
+      }
+    }
+
+    // 5. Nếu đang bị thương & có thức ăn dự trữ -> ăn ngay để hồi 1 máu
+    if (this.health < this.maxHealth && this.foodReserve > 0) {
+      this.consumeFood();
+      return;
+    }
+
+    // 6. Thu thập vật phẩm phụ gần người chơi
+    const col = this.collectibles.find(
+      (c) => !c.collected && Math.hypot(this.playerX - c.x, this.playerY - c.y) < 72
+    );
+    if (col) {
+      this.collectItem(col);
+    }
+  }
+
+  private getRequiredBuildCost(structureId: string): Record<MaterialId, number> {
+    const base = STRUCTURE_BUILD_COSTS[structureId];
+    const diff = getDifficultyConfig(this.difficulty);
+    const out: Record<MaterialId, number> = { scrap: 0, ice: 0, biomass: 0, crystal: 0 };
+    if (!base) return out;
+    // Ở Dễ / Thường nhiệm vụ dựng chính không bắt buộc trừ nguyên liệu để giữ nhịp mượt
+    if (this.difficulty === 'easy' || this.difficulty === 'normal') return out;
+    (Object.keys(base) as MaterialId[]).forEach((m) => {
+      out[m] = Math.ceil((base[m] || 0) * (diff.resourceCostMult - 0.5));
+    });
+    return out;
+  }
+
+  private tryPayBuildCost(structureId: string): boolean {
+    const cost = this.getRequiredBuildCost(structureId);
+    const missing: string[] = [];
+    (Object.keys(cost) as MaterialId[]).forEach((m) => {
+      if (this.inventory[m] < cost[m]) {
+        missing.push(`${cost[m] - this.inventory[m]} ${MATERIALS[m].shortName}`);
+      }
+    });
+    if (missing.length > 0) {
+      if (this.repairKits > 0) {
+        this.repairKits -= 1;
+        this.missingBuildHint = null;
+        this.showSubtitle('Đã dùng Bộ sửa chữa công trình để thay thế nguyên liệu thiếu!', 'CHẾ TẠO', 'normal', 3.2);
+        return true;
+      }
+      this.missingBuildHint = `Thiếu: ${missing.join(', ')}`;
+      this.showSubtitle(
+        `Chế độ này cần thu thập thêm nguyên liệu: ${missing.join(', ')}. Khai thác mỏ xung quanh căn cứ!`,
+        'THIẾU NGUYÊN LIỆU',
+        'warning',
+        4.2
+      );
+      this.emitHud();
+      return false;
+    }
+    (Object.keys(cost) as MaterialId[]).forEach((m) => {
+      this.inventory[m] -= cost[m];
+    });
+    this.missingBuildHint = null;
+    return true;
+  }
+
+  private mineResourceNode(node: ResourceNode): void {
+    node.amount -= 1;
+    if (node.amount <= 0) node.respawnTimer = 28;
+    const gain = this.hasDrill ? 2 : 1;
+    this.inventory[node.material] += gain;
+    sound.playMineHit();
+    this.spawnBurst(node.x, node.y, MATERIALS[node.material].color, 10, 'build');
+    this.showSubtitle(
+      `Đã khai thác +${gain} ${MATERIALS[node.material].name}. (Nhấn C để Chế tạo)`,
+      'THU THẬP',
+      'normal',
+      2.2
+    );
+    this.emitHud();
+  }
+
+  /** Chế tạo vật phẩm/công trình từ bàn chế tạo 3x3 kiểu Minecraft */
+  public craftRecipe(recipe: CraftRecipe): boolean {
+    const diff = getDifficultyConfig(this.difficulty);
+    const costs = getRecipeCosts(recipe, diff.resourceCostMult);
+    const canAfford = (Object.keys(costs) as MaterialId[]).every(
+      (m) => this.inventory[m] >= costs[m]
+    );
+    if (!canAfford) {
+      this.showSubtitle('Chưa đủ nguyên liệu để chế tạo vật phẩm này.', 'CHẾ TẠO', 'warning', 2.8);
+      this.emitHud();
+      return false;
+    }
+    (Object.keys(costs) as MaterialId[]).forEach((m) => {
+      this.inventory[m] -= costs[m];
+    });
+
+    sound.playCraftSuccess();
+    this.spawnBurst(this.playerX, this.playerY, recipe.iconColor, 18, 'build');
+
+    switch (recipe.id) {
+      case 'portable_lamp': {
+        this.structures.push({
+          id: `portable_${Date.now()}` as Structure['id'],
+          name: 'Đèn dã ngoại',
+          x: this.playerX + Math.cos(this.playerDir) * 34,
+          y: this.playerY + Math.sin(this.playerDir) * 34,
+          width: 34,
+          height: 68,
+          built: true,
+          buildProgress: 1,
+          active: true,
+          lightRadius: 210,
+          kind: 'lamp',
+        });
+        this.showSubtitle('Đã chế tạo & đặt Đèn dã ngoại an toàn ngay cạnh bạn!', 'CHẾ TẠO', 'normal', 3.4);
+        break;
+      }
+      case 'med_ration':
+        this.foodReserve = Math.min(this.maxFoodReserve, this.foodReserve + recipe.baseYield);
+        this.showSubtitle(`Đã chế tạo +${recipe.baseYield} khẩu phần cứu thương!`, 'CHẾ TẠO', 'normal', 3);
+        break;
+      case 'flare':
+        this.flares += 1;
+        this.showSubtitle('Đã chế tạo +1 Pháo sáng! Bấm Q để đẩy lùi quái vật xung quanh.', 'CHẾ TẠO', 'normal', 3.5);
+        break;
+      case 'battery_pack':
+        this.blackout = false;
+        this.batteryBoostTimer = 45;
+        this.showSubtitle('Pin năng lượng đã kích hoạt! Điện ổn định & đèn pin tăng tầm 45s.', 'CHẾ TẠO', 'normal', 3.6);
+        break;
+      case 'mining_drill':
+        this.hasDrill = true;
+        this.showSubtitle('Đã chế tạo Mũi khoan! Từ nay mỗi lần khai thác nhận gấp đôi.', 'CHẾ TẠO', 'normal', 3.8);
+        break;
+      case 'oxygen_kit':
+        this.atmosphere = clamp(this.atmosphere + 3, 0, 100);
+        this.health = Math.min(this.maxHealth, this.health + 1);
+        this.showSubtitle('Lõi lọc khí nén kích hoạt! +3% Khí quyển & hồi 1 máu.', 'CHẾ TẠO', 'normal', 3.5);
+        break;
+      case 'repair_kit':
+        this.repairKits += 1;
+        this.showSubtitle('Đã chế tạo Bộ sửa chữa công trình (+1).', 'CHẾ TẠO', 'normal', 3.2);
+        break;
+    }
+
+    this.saveProgress();
+    this.emitHud();
+    return true;
+  }
+
+  public useFlare(): void {
+    if (this.flares <= 0 || this.screen !== 'PLAYING') return;
+    this.flares -= 1;
+    this.scareFlash = 0.85;
+    this.shakeTimer = 0.35;
+    this.shakeIntensity = 8;
+    sound.playFlareBoom();
+    this.spawnBurst(this.playerX, this.playerY, '#fde68a', 36, 'seal');
+
+    let stunned = 0;
+    for (const c of this.creatures) {
+      if (Math.hypot(c.x - this.playerX, c.y - this.playerY) < 420 && c.state !== 'dormant') {
+        c.state = 'retreat';
+        c.stateTimer = 6.0;
+        stunned += 1;
+      }
+    }
+    this.showSubtitle(
+      stunned > 0
+        ? `Pháo sáng bùng nổ! Đã đẩy lùi ${stunned} sinh vật trong bóng tối.`
+        : 'Pháo sáng đã kích hoạt!',
+      'PHÁO SÁNG',
+      'warning',
+      3.0
+    );
+    this.emitHud();
+  }
+
+  public consumeFood(): void {
+    if (this.foodReserve <= 0 || this.health >= this.maxHealth) return;
+    this.foodReserve -= 1;
+    this.health = Math.min(this.maxHealth, this.health + 1);
+    sound.playHeal();
+    this.spawnBurst(this.playerX, this.playerY, '#4ade80', 12, 'build');
+    this.showSubtitle('Đã ăn 1 phần thức ăn. Hồi 1 máu.', 'SỨC KHỎE', 'normal', 2.4);
+    this.emitHud();
+  }
+
+  private harvestFoodNode(node: HarvestNode): void {
+    node.ready = false;
+    node.growth = 0.1;
+    node.respawnTimer = 18;
+    sound.playHeal();
+    if (this.health < this.maxHealth) {
+      this.health += 1;
+      this.showSubtitle('Đã thu hoạch và ăn ngay. Hồi 1 máu!', 'NHÀ KÍNH', 'normal', 2.6);
+    } else if (this.foodReserve < this.maxFoodReserve) {
+      this.foodReserve += 1;
+      this.showSubtitle(`Đã cất 1 phần thức ăn dự trữ (${this.foodReserve}/${this.maxFoodReserve}).`, 'NHÀ KÍNH', 'normal', 2.6);
+    } else {
+      this.showSubtitle('Túi thức ăn dự trữ đã đầy.', 'NHÀ KÍNH', 'normal', 2.2);
+    }
+    this.spawnBurst(node.x, node.y, '#4ade80', 10, 'build');
+    this.emitHud();
+  }
+
+  private collectItem(col: Collectible): void {
+    col.collected = true;
+    sound.playActionBuild();
+    if (col.kind === 'supply') {
+      this.foodReserve = Math.min(this.maxFoodReserve, this.foodReserve + 2);
+      this.showSubtitle('Nhặt được hộp tiếp tế (+2 thức ăn dự trữ).', 'TIẾP TẾ', 'normal', 3);
+    } else if (col.kind === 'relic') {
+      this.relics = Math.min(3, this.relics + 1);
+      sound.playSealActivate();
+      this.showSubtitle(`Đã thu thập ${col.title}! (${this.relics}/3)`, 'DI VẬT CỔ', 'warning', 4);
+    } else if (col.kind === 'crew') {
+      this.crewRescued = true;
+      this.showSubtitle('Đã giải cứu Kỹ sư Minh! Đưa về vùng sáng an toàn.', 'CỨU HỘ', 'normal', 3.8);
+    } else {
+      this.showSubtitle(`Đã ghi nhận: ${col.title}`, 'KHÁM PHÁ', 'science', 3.2);
+    }
+    if (col.logId) {
+      this.unlockLog(col.logId);
+    }
+    this.spawnBurst(col.x, col.y, col.kind === 'relic' ? '#fbbf24' : '#38bdf8', 18, 'build');
+  }
+
+  private unlockLog(logId: string): void {
+    if (!STORY_LOGS[logId] || this.collectedLogIds.has(logId)) return;
+    this.collectedLogIds.add(logId);
+    this.unreadLogs += 1;
+  }
+
+  private completeCurrentQuest(): void {
+    const q = this.getCurrentQuest();
+
+    // Dựng hoặc sửa công trình
+    if (q.structureId) {
+      const s = this.structures.find((st) => st.id === q.structureId);
+      if (s) {
+        if (!s.built) {
+          s.built = true;
+          s.buildProgress = 0.25;
+        }
+        s.broken = false;
+        s.active = true;
+        if (q.kind === 'seal_pillar') {
+          sound.playSealActivate();
+          this.spawnBurst(s.x, s.y - 40, '#38bdf8', 28, 'seal');
+          this.shakeTimer = 0.35;
+          this.shakeIntensity = 7;
+        } else {
+          sound.playActionBuild();
+          this.spawnBurst(s.x, s.y, '#fbbf24', 20, 'build');
+        }
+        if (q.id === 'q30_repair_power') {
+          this.blackout = false;
+        }
+      }
+    }
+
+    // Thu hoạch nhiệm vụ
+    if (q.kind === 'harvest') {
+      const readyNode = this.harvestNodes.find((n) => n.ready) || this.harvestNodes[0];
+      this.harvestFoodNode(readyNode);
+    }
+
+    // Thu thập vật phẩm nhiệm vụ
+    if (q.collectibleId) {
+      const col = this.collectibles.find((c) => c.id === q.collectibleId);
+      if (col && !col.collected) {
+        this.collectItem(col);
+      }
+    }
+
+    if (q.logId) {
+      this.unlockLog(q.logId);
+    }
+
+    if (q.isSideQuest && !this.sideQuestsDone.includes(q.id)) {
+      this.sideQuestsDone.push(q.id);
+    }
+
+    // Khôi phục bầu khí quyển
+    if (!this.terraformingHalted && q.atmosphereGain > 0) {
+      this.atmosphere = clamp(this.atmosphere + q.atmosphereGain, 0, 100);
+    }
+
+    // Hiệu ứng sợ hãi theo cốt truyện
+    if (q.scareEvent) {
+      this.triggerScareEvent(q.scareEvent);
+    } else if (q.narration) {
+      this.showSubtitle(q.narration, q.chapterTitle.toUpperCase(), q.day >= 4 ? 'warning' : 'normal', 4.6, false);
+    }
+
+    // Đẩy bước hướng dẫn nếu đang trong phần tutorial
+    if (this.tutorialStep >= 0 && q.id === 'q1_oxygen') {
+      this.tutorialStep = 2;
+      this.tutorialTimer = 4.8;
+      this.showSubtitle(TUTORIAL_STEPS[2], 'HƯỚNG DẪN', 'normal', 4.6, true);
+    } else if (this.tutorialStep >= 0 && q.id === 'q3_harvest_tutorial') {
+      this.tutorialStep = 4;
+      this.tutorialTimer = 5.5;
+      this.showSubtitle(TUTORIAL_STEPS[4], 'HƯỚNG DẪN', 'normal', 5.2, true);
+    } else if (q.id === 'q4_lamp_north') {
+      this.tutorialStep = -1;
+      this.showSubtitle(TUTORIAL_STEPS[6], 'CẢNH BÁO', 'warning', 5.2, true);
+    }
+
+    // Chuyển ngày / đêm
+    if (q.triggerNight) {
+      this.isNight = true;
+      this.timeOfDay = 0.78;
+      if (q.day === 10) {
+        this.finalNightTimer = 180;
+        this.spawnFinalNightSwarm();
+      }
+    }
+    if (q.advanceDay) {
+      this.day = Math.min(10, this.day + 1);
+      this.isNight = false;
+      this.timeOfDay = 0.2;
+      this.radiationStorm = false;
+      this.showBanner(`NGÀY ${this.day} · BÌNH MINH`);
+      if (this.day === 4) {
+        this.showBanner('CHƯƠNG 2 · HÀNH TINH THỨC GIẤC');
+      } else if (this.day === 6) {
+        this.showBanner('CHƯƠNG 3 · SINH VẬT ĐÃ THỨC TỈNH');
+      } else if (this.day === 8) {
+        this.showBanner('CHƯƠNG 4 · ĐÊM KHÔNG TRĂNG');
+      } else if (this.day === 10) {
+        this.showBanner('CHƯƠNG 5 · TÍN HIỆU CUỐI CÙNG');
+      }
+    }
+
+    // Chuyển sang nhiệm vụ kế tiếp
+    if (this.questIndex < QUESTS.length - 1) {
+      this.questIndex += 1;
+      const nextQ = this.getCurrentQuest();
+      this.chapter = nextQ.chapter;
+    }
+
+    this.saveProgress();
+    this.emitHud();
+  }
+
+  private triggerScareEvent(event: NonNullable<QuestDef['scareEvent']>): void {
+    switch (event) {
+      case 'radio_whisper':
+        sound.playRadioStatic(0.9, 0.22, 0.4);
+        this.glitchTimer = 0.45;
+        this.showSubtitle('...rè rè... "Chỉ huy... nghe rõ không?" ...tín hiệu mất...', 'RADIO', 'warning', 4.5, false);
+        break;
+      case 'greenhouse_shadow':
+        // Cảnh hù đầu tiên trong Nhà Kính ngày 4!
+        this.greenhouseDarkTimer = 2.0;
+        this.greenhouseHandprint = true;
+        this.scareFlash = 0.9;
+        this.glitchTimer = 0.7;
+        this.shakeTimer = 0.5;
+        this.shakeIntensity = 9;
+        sound.playPsychologicalSting(0.6);
+        // Hiện bóng đen ngay sau kính nhà kính rồi biến mất
+        const st = this.creatures.find((c) => c.id === 'cr_stalker_2');
+        if (st) {
+          st.x = 2040;
+          st.y = 1320;
+          st.state = 'stare';
+          st.stateTimer = 1.9;
+          st.harmless = true;
+          st.alpha = 0.95;
+        }
+        this.showSubtitle('Đèn tắt 2 giây... Có bóng người đứng ngay sau kính nhà kính!', 'CẢNH BÁO', 'horror', 4.8, true);
+        break;
+      case 'door_knock':
+        sound.playDoorKnock(-0.5);
+        this.shakeTimer = 0.25;
+        this.shakeIntensity = 4;
+        this.showSubtitle('Cộc... cộc... cộc... Có ai đó đang gõ cửa từ ngoài không có oxy.', 'ÂM THANH LẠ', 'horror', 4.4, false);
+        break;
+      case 'blackout_start':
+        this.blackout = true;
+        this.isNight = true;
+        this.timeOfDay = 0.84;
+        this.glitchTimer = 0.65;
+        this.arrowGlitch = true;
+        sound.playPsychologicalSting(0);
+        this.showSubtitle('MẤT ĐIỆN TOÀN CĂN CỨ! Quay về khởi động lại Máy tạo oxy ngay!', 'KHẨN CẤP', 'horror', 5.2, true);
+        break;
+      case 'rad_storm':
+        this.radiationStorm = true;
+        this.radStormTimer = 25;
+        sound.playRadioStatic(0.8, 0.25, 0);
+        this.showSubtitle('BÃO BỨC XẠ! Đứng gần Lá chắn bức xạ hoặc vùng sáng căn cứ!', 'CẢNH BÁO', 'warning', 4.5, false);
+        break;
+      case 'final_swarm':
+        this.isNight = true;
+        this.timeOfDay = 0.88;
+        this.shakeTimer = 0.6;
+        this.shakeIntensity = 10;
+        sound.playCreatureGrowl(0, 1.0);
+        this.showSubtitle('Chúng bao vây căn cứ rồi! Kích hoạt cả 4 Trụ Phong Ấn!', 'ĐÊM CUỐI CÙNG', 'horror', 5.5, true);
+        break;
+    }
+  }
+
+  private spawnFinalNightSwarm(): void {
+    const spots = [
+      [1420, 1080], [2180, 1100], [2240, 1680], [1420, 1740],
+      [1780, 960], [1820, 1890],
+    ];
+    this.creatures.forEach((c, idx) => {
+      const spot = spots[idx % spots.length];
+      c.x = spot[0];
+      c.y = spot[1];
+      c.harmless = false;
+      c.state = 'chase';
+      c.alpha = 0.92;
+      c.speed = Math.max(c.speed, 138);
+    });
+  }
+
+  private update(dt: number): void {
+    this.elapsed += dt;
+
+    // Hiệu ứng tàu hạ cánh khi kết thúc tốt
+    if (this.screen === 'ENDING' && this.endingType === 'GOOD') {
+      this.shipLandingProgress = Math.min(1, this.shipLandingProgress + dt * 0.35);
+      return;
+    }
+
+    // Màn hình Title vẫn chạy nền sống động
+    if (this.screen === 'TITLE') {
+      this.camX = BASE_CENTER_X - window.innerWidth * 0.5 + Math.sin(this.elapsed * 0.2) * 80;
+      this.camY = BASE_CENTER_Y - window.innerHeight * 0.5 + Math.cos(this.elapsed * 0.16) * 40;
+      this.updateParticles(dt);
+      return;
+    }
+
+    if (this.screen !== 'PLAYING') return;
+
+    // Hết thời gian phụ đề / banner
+    if (this.subtitleTimer > 0) {
+      this.subtitleTimer -= dt;
+      if (this.subtitleTimer <= 0) this.subtitle = null;
+    }
+    if (this.progressBannerTimer > 0) {
+      this.progressBannerTimer -= dt;
+      if (this.progressBannerTimer <= 0) this.progressBanner = null;
+    }
+    if (this.tutorialStep >= 0 && this.tutorialStep < 2) {
+      this.tutorialTimer -= dt;
+      if (this.tutorialTimer <= 0) {
+        this.tutorialStep += 1;
+        this.tutorialTimer = 5.0;
+        this.showSubtitle(TUTORIAL_STEPS[this.tutorialStep], 'HƯỚNG DẪN', 'normal', 4.8, true);
+      }
+    }
+
+    // Đếm ngược jumpscare
+    if (this.jumpscareTimer > 0) {
+      this.jumpscareTimer -= dt;
+      if (this.jumpscareTimer <= 0) {
+        this.jumpscareTimer = 0;
+        if (this.health <= 0) {
+          this.screen = 'GAME_OVER';
+          this.emitHud();
+          return;
+        }
+      }
+    }
+
+    // Giảm hiệu ứng chớp / rung / mất đèn nhà kính
+    if (this.scareFlash > 0) this.scareFlash = Math.max(0, this.scareFlash - dt * 2.2);
+    if (this.glitchTimer > 0) this.glitchTimer = Math.max(0, this.glitchTimer - dt);
+    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.greenhouseDarkTimer > 0) this.greenhouseDarkTimer = Math.max(0, this.greenhouseDarkTimer - dt);
+    if (this.radStormTimer > 0) {
+      this.radStormTimer -= dt;
+      if (this.radStormTimer <= 0) this.radiationStorm = false;
+    }
+    if (this.day === 10 && this.isNight && this.finalNightTimer > 0) {
+      this.finalNightTimer = Math.max(0, this.finalNightTimer - dt);
+    }
+
+    // Đèn chớp tắt vào ban đêm từ ngày 4 trở đi
+    if (this.greenhouseDarkTimer > 0) {
+      this.lampFlicker = 0.05;
+    } else if (this.day >= 4 && this.isNight && !this.blackout) {
+      const f = Math.sin(this.elapsed * 19) * Math.sin(this.elapsed * 7.3);
+      this.lampFlicker = f < -0.78 && this.day === 10 ? 0.2 : f < -0.92 ? 0.35 : 1;
+    } else {
+      this.lampFlicker = 1;
+    }
+
+    this.arrowGlitch = this.day >= 8 && this.isNight && Math.sin(this.elapsed * 3.1) > 0.72;
+
+    // Công trình tự hoàn thiện animation
+    for (const s of this.structures) {
+      if (s.built && s.buildProgress < 1) {
+        s.buildProgress = Math.min(1, s.buildProgress + dt * 1.9);
+      }
+    }
+
+    // Giảm hiệu ứng pin năng lượng
+    if (this.batteryBoostTimer > 0) {
+      this.batteryBoostTimer = Math.max(0, this.batteryBoostTimer - dt);
+    }
+
+    // Mỏ nguyên liệu tái tạo lại dần
+    for (const r of this.resourceNodes) {
+      if (r.amount <= 0) {
+        r.respawnTimer -= dt;
+        if (r.respawnTimer <= 0) r.amount = r.maxAmount;
+      }
+    }
+
+    // TỰ ĐỘNG NHẶT ĐỒ ĂN rơi trên bản đồ khi người chơi đi lại gần!
+    const diff = getDifficultyConfig(this.difficulty);
+    for (const d of this.foodDrops) {
+      if (d.collected) {
+        d.respawnTimer -= dt;
+        if (d.respawnTimer <= 0) d.collected = false;
+        continue;
+      }
+      const dist = Math.hypot(this.playerX - d.x, this.playerY - d.y);
+      if (dist < diff.foodAutoPickupRadius) {
+        // Kéo nhẹ về phía người chơi nếu còn hơi xa
+        if (dist > 28) {
+          d.x += (this.playerX - d.x) * Math.min(1, dt * 8);
+          d.y += (this.playerY - d.y) * Math.min(1, dt * 8);
+        } else {
+          d.collected = true;
+          d.respawnTimer = this.difficulty === 'nightmare' ? 65 : this.difficulty === 'hard' ? 50 : 35;
+          sound.playAutoPickup();
+          if (this.health < this.maxHealth) {
+            this.health += 1;
+            this.showSubtitle('Tự động nhặt đồ ăn & hồi 1 máu!', 'TỰ NHẶT', 'normal', 2.0);
+          } else if (this.foodReserve < this.maxFoodReserve) {
+            this.foodReserve += 1;
+            this.showSubtitle(`Tự động nhặt đồ ăn (${this.foodReserve}/${this.maxFoodReserve})`, 'TỰ NHẶT', 'normal', 1.9);
+          }
+          this.spawnBurst(d.x, d.y, '#4ade80', 8, 'build');
+        }
+      }
+    }
+
+    // Cây thức ăn mọc lại
+    for (const n of this.harvestNodes) {
+      if (!n.ready) {
+        n.respawnTimer -= dt;
+        n.growth = clamp(1 - n.respawnTimer / 18, 0.1, 1);
+        if (n.respawnTimer <= 0) {
+          n.ready = true;
+          n.growth = 1;
+        }
+      }
+    }
+
+    // Di chuyển người chơi
+    if (!this.choiceModal && this.jumpscareTimer <= 0) {
+      this.updatePlayerMovement(dt);
+    }
+
+    // Cập nhật camera mượt
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const targetCamX = clamp(this.playerX - w * 0.5, 0, Math.max(0, WORLD_WIDTH - w));
+    const targetCamY = clamp(this.playerY - h * 0.5, 0, Math.max(0, WORLD_HEIGHT - h));
+    this.camX += (targetCamX - this.camX) * Math.min(1, dt * 6.5);
+    this.camY += (targetCamY - this.camY) * Math.min(1, dt * 6.5);
+
+    // Cập nhật sinh vật, đèn pin, hạt hiệu ứng
+    const chased = this.updateCreatures(dt);
+    this.updateParticles(dt);
+
+    // Dấu chân phai dần
+    for (const m of this.footsteps) {
+      if (m.age >= 0) m.age += dt;
+    }
+    this.footsteps = this.footsteps.filter((m) => m.age < 14);
+
+    // Hù tâm lí ngẫu nhiên ngày 4 - 9 vào ban đêm
+    if (this.day >= 4 && this.isNight && !this.blackout && this.jumpscareTimer <= 0) {
+      this.lastWhisperTimer -= dt;
+      if (this.lastWhisperTimer <= 0) {
+        this.lastWhisperTimer = this.day >= 8 ? 11 + Math.random() * 8 : 18 + Math.random() * 14;
+        const pan = Math.random() * 2 - 1;
+        sound.playWhisper(pan, 0.65);
+        if (this.day >= 5 && Math.random() < 0.45) {
+          sound.playMetalClangFar(-pan);
+        }
+      }
+      if (this.day <= 5) {
+        this.ambientScareTimer -= dt;
+        if (this.ambientScareTimer <= 0) {
+          this.ambientScareTimer = 26;
+          this.scareFlash = 0.45;
+          this.glitchTimer = 0.25;
+          sound.playPsychologicalSting(Math.random() * 2 - 1);
+        }
+      }
+    }
+
+    // Cập nhật âm thanh môi trường
+    const oxy = this.structures.find((s) => s.id === 'oxygen_gen');
+    const oxyDist = oxy?.built ? Math.hypot(this.playerX - oxy.x, this.playerY - oxy.y) : 9999;
+    const oxyFactor = oxy?.built ? clamp(1 - oxyDist / 520, 0, 1) : 0;
+
+    sound.updateAmbience(dt, {
+      day: this.day,
+      isNight: this.isNight,
+      chased,
+      lowHealth: this.health <= 2,
+      raining: this.atmosphere >= 45 && !this.radiationStorm,
+      radiationStorm: this.radiationStorm,
+      oxygenDistanceFactor: oxyFactor,
+      blackout: this.blackout,
+      playing: true,
+    });
+
+    // Cập nhật HUD ~15Hz để mượt và tiết kiệm React re-render
+    this.hudEmitTimer -= dt;
+    if (this.hudEmitTimer <= 0) {
+      this.hudEmitTimer = 0.065;
+      this.emitHud();
+    }
+  }
+
+  private updatePlayerMovement(dt: number): void {
+    let ix = this.touchVec.x;
+    let iy = this.touchVec.y;
+    if (this.keys.has('w') || this.keys.has('arrowup')) iy -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) iy += 1;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) ix -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) ix += 1;
+
+    const len = Math.hypot(ix, iy);
+    const moving = len > 0.08;
+    const isChased = this.creatures.some((c) => c.state === 'chase');
+    const speed = isChased ? 248 : 208;
+
+    let vx = 0;
+    let vy = 0;
+    if (moving) {
+      ix /= Math.max(1, len);
+      iy /= Math.max(1, len);
+      vx = ix * speed;
+      vy = iy * speed;
+      this.playerDir = Math.atan2(iy, ix);
+    }
+
+    // Lực đẩy lùi sau khi bị tấn công
+    vx += this.knockVx;
+    vy += this.knockVy;
+    this.knockVx *= Math.pow(0.05, dt);
+    this.knockVy *= Math.pow(0.05, dt);
+
+    const nextX = clamp(this.playerX + vx * dt, 100, WORLD_WIDTH - 100);
+    const nextY = clamp(this.playerY + vy * dt, 100, WORLD_HEIGHT - 100);
+    this.playerX = nextX;
+    this.playerY = nextY;
+
+    // Âm thanh bước chân theo bề mặt & để lại dấu chân trên băng/tuyết
+    if (moving) {
+      this.footstepTimer -= dt;
+      if (this.footstepTimer <= 0) {
+        this.footstepTimer = isChased ? 0.24 : 0.34;
+        const surf = getSurfaceAt(this.playerX, this.playerY, this.atmosphere);
+        sound.playFootstep(surf, isChased);
+      }
+      this.markTimer -= dt;
+      if (this.markTimer <= 0) {
+        this.markTimer = 0.28;
+        const surf = getSurfaceAt(this.playerX, this.playerY, this.atmosphere);
+        if (surf === 'snow' || surf === 'ice') {
+          this.footsteps.push({
+            x: this.playerX,
+            y: this.playerY + 14,
+            angle: this.playerDir,
+            age: 0,
+          });
+        }
+      }
+    }
+
+    // Thở trong mũ phi hành gia
+    this.breathTimer -= dt;
+    if (this.breathTimer <= 0) {
+      this.breathTimer = isChased || this.health <= 2 ? 1.55 : 4.2;
+      if (isChased || this.health <= 2 || this.isNight) {
+        sound.playBreath(isChased || this.health <= 2);
+      }
+      this.particles.push({
+        x: this.playerX + Math.cos(this.playerDir) * 8,
+        y: this.playerY - 18,
+        vx: Math.cos(this.playerDir) * 14,
+        vy: -12,
+        life: 0.7,
+        maxLife: 0.7,
+        size: 4,
+        color: 'rgba(226,232,240,0.5)',
+        kind: 'breath',
+      });
+    }
+  }
+
+  private isInSafeLight(x: number, y: number): boolean {
+    if (this.blackout || this.lampFlicker < 0.35) return false;
+    for (const s of this.structures) {
+      if (!s.built || !s.active || s.lightRadius <= 0) continue;
+      if (Math.hypot(x - s.x, y - s.y) < s.lightRadius * 0.85) return true;
+    }
+    return false;
+  }
+
+  private updateCreatures(dt: number): boolean {
+    // Ngày 1, 2, 3: HOÀN TOÀN YÊN BÌNH — không bóng đen, không sinh vật!
+    if (this.day <= 3) {
+      this.flashAngle += normalizeAngle(this.playerDir - this.flashAngle) * Math.min(1, dt * 8);
+      return false;
+    }
+
+    const activeCrest = this.day >= 6 || this.isNight;
+    let nearestThreat: Creature | null = null;
+    let nearestDist = 420;
+    let anyChasing = false;
+
+    // Xác định hướng đèn pin (tự chiếu về phía sinh vật ban đêm!)
+    for (const c of this.creatures) {
+      const d = Math.hypot(c.x - this.playerX, c.y - this.playerY);
+      if (c.state !== 'dormant' && c.state !== 'vanished' && d < nearestDist) {
+        nearestDist = d;
+        nearestThreat = c;
+      }
+    }
+    const desiredFlashAngle =
+      nearestThreat && (this.isNight || this.day >= 6)
+        ? Math.atan2(nearestThreat.y - this.playerY, nearestThreat.x - this.playerX)
+        : this.playerDir;
+    this.flashAngle += normalizeAngle(desiredFlashAngle - this.flashAngle) * Math.min(1, dt * 9);
+
+    const playerSafe = this.isInSafeLight(this.playerX, this.playerY);
+
+    for (const c of this.creatures) {
+      c.animPhase += dt;
+      const dist = Math.hypot(c.x - this.playerX, c.y - this.playerY);
+      const angleToPlayer = Math.atan2(this.playerY - c.y, this.playerX - c.x);
+      const angleFromPlayer = Math.atan2(c.y - this.playerY, c.x - this.playerX);
+      const flashDiff = Math.abs(normalizeAngle(angleFromPlayer - this.flashAngle));
+
+      // Mức bị đèn pin chiếu
+      const inFlashCone = dist < 340 && flashDiff < 0.44;
+      c.litAmount = clamp(c.litAmount + (inFlashCone ? dt * 3.5 : -dt * 2.5), 0, 1);
+
+      // Ngày 4 - 5: Chỉ hù tâm lí ở xa, đứng nhìn rồi biến mất khi tới gần/chiếu đèn
+      if (this.day <= 5) {
+        c.harmless = true;
+        if (c.type === 'stalker' && activeCrest) {
+          if (c.state === 'dormant') {
+            c.state = 'stare';
+            c.alpha = 0.72;
+          }
+          if (c.state === 'stare') {
+            c.dir = angleToPlayer;
+            if (dist < 175 || (inFlashCone && dist < 290)) {
+              c.stateTimer -= dt;
+              if (c.stateTimer <= 0) {
+                this.scareFlash = 0.55;
+                this.glitchTimer = 0.35;
+                sound.playPsychologicalSting(clamp((c.x - this.playerX) / 400, -1, 1));
+                c.state = 'vanished';
+                c.alpha = 0;
+              }
+            } else {
+              c.stateTimer = 0.35;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Ngày 6 - 10: Sinh vật thật sự rình rập, phát hiện, gầm và truy đuổi!
+      // Tốc độ & tầm phát hiện TĂNG THEO CHẾ ĐỘ CHƠI!
+      const diff = getDifficultyConfig(this.difficulty);
+      const effSpeed = c.speed * diff.creatureSpeedMult;
+      const effDetectBase = c.detectRadius * diff.detectRadiusMult;
+      c.harmless = false;
+      const shouldAwaken = this.isNight || dist < effDetectBase * 0.85 || this.day === 10;
+      if (c.state === 'dormant' && shouldAwaken) {
+        c.state = 'patrol';
+        c.alpha = 0.9;
+      }
+      if (c.state === 'vanished') continue;
+
+      if (c.state === 'patrol') {
+        const patrolAngle = Math.atan2(c.homeY - c.y, c.homeX - c.x) + Math.sin(this.elapsed * 0.8 + c.animPhase) * 1.4;
+        c.x += Math.cos(patrolAngle) * effSpeed * 0.35 * dt;
+        c.y += Math.sin(patrolAngle) * effSpeed * 0.35 * dt;
+        c.alpha = this.isNight ? 0.88 : 0.45;
+
+        const effectiveDetect = this.isNight ? effDetectBase * 1.2 : effDetectBase * 0.75;
+        if (dist < effectiveDetect && (!playerSafe || this.day === 10)) {
+          c.state = 'stare';
+          c.stateTimer = this.difficulty === 'nightmare' ? 0.42 : 0.65;
+          const pan = clamp((c.x - this.playerX) / 380, -1, 1);
+          sound.playCreatureGrowl(pan, clamp(1 - dist / 520, 0.25, 1));
+        }
+      } else if (c.state === 'stare') {
+        c.dir = angleToPlayer;
+        c.alpha = 0.95;
+        c.stateTimer -= dt;
+        if (c.stateTimer <= 0) {
+          c.state = 'chase';
+        }
+      } else if (c.state === 'chase') {
+        anyChasing = true;
+        c.alpha = 0.98;
+        // Bị đèn pin chiếu -> di chuyển chậm hẳn lại!
+        const litSlow = inFlashCone ? (this.batteryBoostTimer > 0 ? 0.36 : 0.48) : 1.0;
+        const speedMult = this.day === 10 ? 1.06 : 0.96;
+        const moveSpd = effSpeed * litSlow * speedMult;
+
+        // Vào vùng sáng an toàn của tháp đèn -> sinh vật lùi lại (trừ đêm cuối áp sát rìa)
+        const cInLight = this.isInSafeLight(c.x, c.y);
+        if ((playerSafe && this.day < 10) || (cInLight && inFlashCone && this.day < 10)) {
+          c.state = 'retreat';
+          c.stateTimer = 2.6;
+        } else {
+          c.x += Math.cos(angleToPlayer) * moveSpd * dt;
+          c.y += Math.sin(angleToPlayer) * moveSpd * dt;
+          c.dir = angleToPlayer;
+
+          if (Math.random() < dt * 2.4) {
+            const pan = clamp((c.x - this.playerX) / 360, -1, 1);
+            sound.playCreatureStep(pan, clamp(1 - dist / 460, 0.12, 0.85));
+          }
+
+          // Chạm vào người chơi -> JUMPSCARE & trừ đúng 1 máu!
+          if (dist < 38 && this.invulnTimer <= 0 && this.jumpscareTimer <= 0) {
+            this.triggerJumpscareHit(c);
+          }
+        }
+      } else if (c.state === 'retreat') {
+        c.stateTimer -= dt;
+        c.x -= Math.cos(angleToPlayer) * effSpeed * 0.72 * dt;
+        c.y -= Math.sin(angleToPlayer) * effSpeed * 0.72 * dt;
+        c.alpha = Math.max(0.25, c.alpha - dt * 0.2);
+        if (c.stateTimer <= 0) {
+          c.state = 'patrol';
+        }
+      }
+    }
+
+    return anyChasing;
+  }
+
+  private triggerJumpscareHit(c: Creature): void {
+    this.jumpscareCreature = c.type;
+    this.jumpscareDuration = 0.85;
+    this.jumpscareTimer = this.jumpscareDuration;
+    this.health = Math.max(0, this.health - 1);
+    this.invulnTimer = 3.2; // Bất tử tạm thời để chạy thoát công bằng!
+    this.shakeTimer = 0.65;
+    this.shakeIntensity = 14;
+    this.glitchTimer = 0.6;
+    sound.playJumpscare();
+
+    // Đẩy lùi người chơi ra xa sinh vật
+    const pushAngle = Math.atan2(this.playerY - c.y, this.playerX - c.x);
+    this.knockVx = Math.cos(pushAngle) * 420;
+    this.knockVy = Math.sin(pushAngle) * 420;
+
+    c.state = 'retreat';
+    c.stateTimer = 3.2;
+
+    if (!this.hasSeenHurtHint && this.health > 0) {
+      this.hasSeenHurtHint = true;
+      this.showSubtitle(
+        'Bạn bị thương. Đi theo mũi tên tới Nhà kính, thu hoạch thức ăn để hồi 1 máu.',
+        'HƯỚNG DẪN',
+        'warning',
+        5.5,
+        true
+      );
+    } else if (this.health <= 0) {
+      this.saveProgress();
+    }
+    this.emitHud();
+  }
+
+  private spawnBurst(x: number, y: number, color: string, count: number, kind: Particle['kind']): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 25 + Math.random() * 85;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 20,
+        life: 0.45 + Math.random() * 0.45,
+        maxLife: 0.9,
+        size: 3 + Math.random() * 4,
+        color,
+        kind,
+      });
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    // Tuyết / mưa / bụi bức xạ theo khí quyển
+    if (this.particles.length < 160 && Math.random() < 0.72) {
+      const raining = this.atmosphere >= 45 && !this.radiationStorm;
+      this.particles.push({
+        x: this.camX + Math.random() * w,
+        y: this.camY - 10,
+        vx: raining ? -45 : -24 + Math.random() * 14,
+        vy: raining ? 360 : this.radiationStorm ? 180 : 62 + Math.random() * 35,
+        life: 2.2,
+        maxLife: 2.2,
+        size: raining ? 3 : 3 + Math.random() * 2,
+        color: this.radiationStorm
+          ? 'rgba(250, 204, 21, 0.55)'
+          : raining
+            ? 'rgba(125, 211, 252, 0.48)'
+            : 'rgba(226, 232, 240, 0.42)',
+        kind: this.radiationStorm ? 'rad' : raining ? 'rain' : 'snow',
+      });
+    }
+
+    for (const p of this.particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      if (p.y > this.camY + h + 20) p.life = 0;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+  }
+
+  private render(): void {
+    const ctx = this.ctx;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+
+    // Jumpscare chiếm gần toàn màn hình
+    if (this.jumpscareTimer > 0) {
+      const phase = 1 - this.jumpscareTimer / this.jumpscareDuration;
+      drawJumpscare(ctx, w, h, this.jumpscareCreature, phase);
+      return;
+    }
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Rung màn hình
+    let sx = 0;
+    let sy = 0;
+    if (this.shakeTimer > 0) {
+      sx = (Math.random() - 0.5) * this.shakeIntensity * 2;
+      sy = (Math.random() - 0.5) * this.shakeIntensity * 2;
+    }
+
+    ctx.save();
+    ctx.translate(-Math.floor(this.camX + sx), -Math.floor(this.camY + sy));
+
+    drawTerrain(ctx, this.camX, this.camY, w, h, this.atmosphere, this.elapsed);
+    drawFootsteps(ctx, this.footsteps);
+    drawWorldProps(ctx, this.elapsed);
+    drawTrees(ctx, this.trees, this.atmosphere, this.elapsed);
+
+    // Công trình sắp xếp theo trục Y cho có chiều sâu
+    const sortedStructures = [...this.structures].sort((a, b) => a.y - b.y);
+    const gh = this.structures.find((s) => s.id === 'greenhouse');
+    for (const s of sortedStructures) {
+      drawStructure(
+        ctx,
+        s,
+        this.elapsed,
+        this.blackout,
+        s.id === 'greenhouse' && this.greenhouseHandprint,
+        this.lampFlicker
+      );
+    }
+
+    drawHarvestNodes(ctx, this.harvestNodes, Boolean(gh?.built), this.elapsed);
+    drawResourceNodes(ctx, this.resourceNodes, this.elapsed);
+    drawFoodDrops(ctx, this.foodDrops, this.elapsed);
+    drawCollectibles(ctx, this.collectibles, this.elapsed);
+
+    // Vẽ vòng sáng vàng của nhiệm vụ hiện tại
+    const quest = this.getCurrentQuest();
+    if (this.screen === 'PLAYING') {
+      drawTargetRing(ctx, quest.targetX, quest.targetY, quest.targetRadius, this.elapsed, this.arrowGlitch);
+    }
+
+    drawPlayer(ctx, this.playerX, this.playerY, this.playerDir, this.isMoving(), this.elapsed, this.invulnTimer);
+
+    for (const c of this.creatures) {
+      drawCreature(ctx, c, this.elapsed);
+    }
+
+    // Tàu di cư hạ cánh khi thắng
+    if (this.screen === 'ENDING' && this.endingType === 'GOOD') {
+      drawColonyShipLanding(ctx, BASE_CENTER_X, BASE_CENTER_Y + 40, this.shipLandingProgress, this.elapsed);
+    }
+
+    drawParticles(ctx, this.particles);
+    ctx.restore();
+
+    // Bầu trời đổi màu ấm/xanh dần theo mức khôi phục khí quyển
+    const skyTint = this.isNight
+      ? 0
+      : Math.max(0, (this.atmosphere - 25) / 75) * 0.14;
+    if (skyTint > 0) {
+      ctx.fillStyle = `rgba(34, 197, 94, ${skyTint * 0.45})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Lớp bóng tối & tia đèn pin
+    const darkness =
+      this.screen === 'TITLE'
+        ? 0.48
+        : this.blackout
+          ? 0.88
+          : this.greenhouseDarkTimer > 0
+            ? 0.94
+            : this.isNight
+              ? this.day === 10
+                ? 0.84
+                : 0.74
+              : 0.24 - Math.min(0.16, this.atmosphere * 0.0018);
+
+    drawLightingOverlay(
+      ctx,
+      this.lightCanvas,
+      w,
+      h,
+      this.camX + sx,
+      this.camY + sy,
+      Math.max(0.05, darkness),
+      this.structures,
+      this.playerX,
+      this.playerY,
+      this.flashAngle,
+      this.blackout,
+      this.lampFlicker
+    );
+
+    // Mũi tên vàng chỉ đường quanh người chơi
+    if (this.screen === 'PLAYING') {
+      const dist = Math.hypot(quest.targetX - this.playerX, quest.targetY - this.playerY);
+      const ang = Math.atan2(quest.targetY - this.playerY, quest.targetX - this.playerX);
+      drawCompassArrow(
+        ctx,
+        this.playerX - this.camX,
+        this.playerY - this.camY,
+        ang,
+        dist,
+        this.arrowGlitch,
+        this.elapsed
+      );
+    }
+
+    // Chớp sáng khi bị hù tâm lí
+    if (this.scareFlash > 0) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${this.scareFlash * 0.45})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Bão bức xạ nhuộm vàng ám
+    if (this.radiationStorm) {
+      ctx.fillStyle = `rgba(245, 158, 11, ${0.12 + Math.sin(this.elapsed * 7) * 0.05})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
+  private isMoving(): boolean {
+    return (
+      Math.hypot(this.touchVec.x, this.touchVec.y) > 0.1 ||
+      this.keys.has('w') ||
+      this.keys.has('s') ||
+      this.keys.has('a') ||
+      this.keys.has('d') ||
+      this.keys.has('arrowup') ||
+      this.keys.has('arrowdown') ||
+      this.keys.has('arrowleft') ||
+      this.keys.has('arrowright')
+    );
+  }
+
+  private emitHud(): void {
+    const q = this.getCurrentQuest();
+    const dist = Math.round(Math.hypot(q.targetX - this.playerX, q.targetY - this.playerY) / 16);
+
+    let canAct = false;
+    let actionHint = 'HÀNH ĐỘNG';
+    let actionType: HudSnapshot['actionType'] = 'none';
+
+    if (Math.hypot(this.playerX - q.targetX, this.playerY - q.targetY) <= q.targetRadius + 32) {
+      canAct = true;
+      actionHint = q.actionLabel;
+      actionType = 'quest';
+    } else {
+      const gh = this.structures.find((s) => s.id === 'greenhouse');
+      const resNode = this.resourceNodes.find(
+        (n) => n.amount > 0 && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 62
+      );
+      const node = gh?.built
+        ? this.harvestNodes.find((n) => n.ready && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 70)
+        : undefined;
+      if (resNode) {
+        canAct = true;
+        actionHint = `KHAI THÁC ${MATERIALS[resNode.material].shortName.toUpperCase()}`;
+        actionType = 'resource';
+      } else if (node) {
+        canAct = true;
+        actionHint = 'THU HOẠCH';
+        actionType = 'food';
+      } else if (this.health < this.maxHealth && this.foodReserve > 0) {
+        canAct = true;
+        actionHint = 'ĂN HỒI MÁU';
+        actionType = 'eat';
+      }
+    }
+
+    const pillarsSealed = this.structures.filter((s) => s.kind === 'pillar' && s.active).length;
+
+    const snapshot: HudSnapshot = {
+      screen: this.screen,
+      difficulty: this.difficulty,
+      day: this.day,
+      chapter: q.chapter,
+      chapterTitle: q.chapterTitle,
+      isNight: this.isNight,
+      timeOfDay: this.timeOfDay,
+      atmosphere: this.atmosphere,
+      relics: this.relics,
+      health: this.health,
+      maxHealth: this.maxHealth,
+      foodReserve: this.foodReserve,
+      maxFoodReserve: this.maxFoodReserve,
+      inventory: { ...this.inventory },
+      flares: this.flares,
+      hasDrill: this.hasDrill,
+      repairKits: this.repairKits,
+      batteryBoostTimer: Math.ceil(this.batteryBoostTimer),
+      questTitle: q.title,
+      questDistance: dist,
+      questIndex: this.questIndex,
+      totalQuests: QUESTS.length,
+      canAct,
+      actionHint,
+      actionType,
+      subtitle: this.subtitle,
+      subtitleSpeaker: this.subtitleSpeaker,
+      subtitleTone: this.subtitleTone,
+      glitchActive: this.glitchTimer > 0,
+      scareFlash: this.scareFlash,
+      jumpscareActive: this.jumpscareTimer > 0,
+      jumpscareCreature: this.jumpscareCreature,
+      jumpscarePhase: this.jumpscareTimer > 0 ? 1 - this.jumpscareTimer / this.jumpscareDuration : 0,
+      lowHealth: this.health <= 2,
+      chased: this.creatures.some((c) => c.state === 'chase'),
+      inSafeLight: this.isInSafeLight(this.playerX, this.playerY),
+      blackout: this.blackout,
+      radiationStorm: this.radiationStorm,
+      arrowGlitch: this.arrowGlitch,
+      currentZoneName: getZoneAt(this.playerX, this.playerY).name,
+      collectedLogs: Array.from(this.collectedLogIds).map((id) => STORY_LOGS[id]).filter(Boolean),
+      unreadLogs: this.unreadLogs,
+      tutorialStep: this.tutorialStep,
+      choiceModal: this.choiceModal,
+      endingType: this.endingType,
+      endingStats: {
+        days: this.day,
+        atmosphere: this.atmosphere,
+        relics: this.relics,
+        logsFound: this.collectedLogIds.size,
+        sideQuests: this.sideQuestsDone.length,
+      },
+      progressBanner: this.progressBanner,
+      hasSave: this.hasSave(),
+      finalNightTimer: Math.ceil(this.finalNightTimer),
+      pillarsSealed,
+      crewRescued: this.crewRescued,
+      greenhouseWarning: this.isNight && this.day >= 4 && Math.hypot(this.playerX - 1995, this.playerY - 1385) < 180,
+      missingBuildHint: this.missingBuildHint,
+    };
+
+    this.onHudUpdate(snapshot);
+  }
+}

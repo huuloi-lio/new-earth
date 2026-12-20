@@ -1,0 +1,6 @@
+{
+  "name": "NEW EARTH: TÍN HIỆU CUỐI CÙNG",
+  "description": "Game 2D pixel art khám phá, sinh tồn và kinh dị viễn tưởng tiếng Việt. Cải tạo hành tinh mới trong 10 ngày và giải mã tín hiệu cuối cùng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

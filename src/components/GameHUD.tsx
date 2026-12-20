@@ -1,0 +1,616 @@
+/**
+ * Giao diện HUD & Modal tiếng Việt tối giản, rõ ràng cho "NEW EARTH: TÍN HIỆU CUỐI CÙNG"
+ * - Chỉ hiển thị 3 chỉ số lớn: Khí quyển %, Ngày, Mảnh di vật
+ * - 5 trái tim máu lớn + số thức ăn dự trữ
+ * - 1 nhiệm vụ ngắn duy nhất + khoảng cách + 1 nút HÀNH ĐỘNG vàng duy nhất
+ * - Điều khiển cảm ứng dễ bấm trên điện thoại
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Flame,
+  Hammer,
+  Heart,
+  Pause,
+  Play,
+  RotateCcw,
+  Star,
+  Volume2,
+  VolumeX,
+  X,
+  Utensils,
+  Sun,
+  Moon,
+  Sparkles,
+} from 'lucide-react';
+import { MATERIALS, MATERIAL_LIST, getDifficultyConfig, type CraftRecipe } from '../game/crafting';
+import type { AudioSettings, HudSnapshot } from '../game/types';
+import { CraftingModal } from './CraftingModal';
+
+interface GameHUDProps {
+  hud: HudSnapshot;
+  audio: AudioSettings;
+  onAction: () => void;
+  onEatFood: () => void;
+  onUseFlare: () => void;
+  onCraft: (recipe: CraftRecipe) => boolean;
+  onTouchMove: (x: number, y: number) => void;
+  onPauseToggle: () => void;
+  onRetryCheckpoint: () => void;
+  onNewGame: () => void;
+  onSkipTutorial: () => void;
+  onUpdateAudio: (next: Partial<AudioSettings>) => void;
+  onMarkLogsRead: () => void;
+  onChooseEndingOption: (opt: 'continue' | 'stop' | 'decipher') => void;
+}
+
+const ENDING_INFO = {
+  GOOD: {
+    tag: 'KẾT THÚC TỐT',
+    title: 'Bình minh mới',
+    desc: 'Bốn Trụ Phong Ấn đã khóa chặt sinh vật dưới lòng đất. Bầu khí quyển đã trong lành trở lại. Con tàu di cư hạ cánh an toàn xuống Căn cứ Tiên Phong — nền văn minh mới của loài người chính thức bắt đầu.',
+    color: 'text-emerald-300',
+  },
+  BAD: {
+    tag: 'KẾT THÚC XẤU',
+    title: 'Tín hiệu mất hẳn',
+    desc: 'Căn cứ bị bóng tối nuốt chửng trước khi trời sáng. Khi tàu di cư tới nơi, radio chỉ còn lại tiếng thì thầm gọi tên những người đã không còn trên hành tinh này.',
+    color: 'text-red-400',
+  },
+  SECRET: {
+    tag: 'KẾT THÚC BÍ MẬT',
+    title: 'Vòng lặp thứ 7',
+    desc: 'Cả 3 Mảnh Di Vật mở khóa bí mật lớn nhất: những sinh vật dưới lớp băng không phải kẻ thù ngoài hành tinh. Chúng chính là hậu duệ loài người từ vòng lặp di cư trước... đang cố ngăn bạn lặp lại cùng một sai lầm.',
+    color: 'text-sky-300',
+  },
+  CHOICE: {
+    tag: 'KẾT THÚC LỰA CHỌN',
+    title: 'Giấc ngủ vĩnh hằng',
+    desc: 'Bạn tắt toàn bộ máy cải tạo khí quyển. Hành tinh trở lại giấc ngủ lạnh lẽo yên bình. Nhân loại sống khép kín bên trong vòm căn cứ sáng đèn — đánh đổi bầu trời tự do để đổi lấy sự bình yên.',
+    color: 'text-amber-300',
+  },
+};
+
+export function GameHUD({
+  hud,
+  audio,
+  onAction,
+  onEatFood,
+  onUseFlare,
+  onCraft,
+  onTouchMove,
+  onPauseToggle,
+  onRetryCheckpoint,
+  onNewGame,
+  onSkipTutorial,
+  onUpdateAudio,
+  onMarkLogsRead,
+  onChooseEndingOption,
+}: GameHUDProps) {
+  const [showLogs, setShowLogs] = useState(false);
+  const [showAudio, setShowAudio] = useState(false);
+  const [showCrafting, setShowCrafting] = useState(false);
+  const joyOrigin = useRef<{ x: number; y: number } | null>(null);
+  const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
+  const diff = getDifficultyConfig(hud.difficulty);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'c' && hud.screen === 'PLAYING') {
+        setShowCrafting((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hud.screen]);
+
+  const handleJoyStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    joyOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  };
+
+  const handleJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!joyOrigin.current) return;
+    const dx = e.clientX - joyOrigin.current.x;
+    const dy = e.clientY - joyOrigin.current.y;
+    const maxR = 40;
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(maxR, dist);
+    const ang = Math.atan2(dy, dx);
+    const kx = Math.cos(ang) * clamped;
+    const ky = Math.sin(ang) * clamped;
+    setJoyKnob({ x: kx, y: ky });
+    onTouchMove(kx / maxR, ky / maxR);
+  };
+
+  const handleJoyEnd = () => {
+    joyOrigin.current = null;
+    setJoyKnob({ x: 0, y: 0 });
+    onTouchMove(0, 0);
+  };
+
+  if (hud.screen === 'ENDING' && hud.endingType) {
+    const info = ENDING_INFO[hud.endingType];
+    return (
+      <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-6">
+        <div className="max-w-xl w-full bg-[#0d131d]/95 border border-slate-700/70 rounded-2xl p-8 text-center">
+          <div className={`text-xs font-semibold tracking-[0.2em] ${info.color}`}>{info.tag}</div>
+          <h2 className="mt-2 font-display text-4xl sm:text-5xl font-bold text-slate-100">{info.title}</h2>
+          <p className="mt-4 text-sm sm:text-base text-slate-300 leading-relaxed">{info.desc}</p>
+
+          <div className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-3 gap-4 font-mono-data">
+            <div>
+              <div className="text-xs text-slate-400">Khí quyển</div>
+              <div className="text-2xl font-semibold text-emerald-400">{hud.endingStats.atmosphere}%</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-400">Di vật</div>
+              <div className="text-2xl font-semibold text-amber-400">{hud.endingStats.relics}/3</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-400">Nhật kí</div>
+              <div className="text-2xl font-semibold text-sky-400">{hud.endingStats.logsFound}/12</div>
+            </div>
+          </div>
+
+          <button
+            onClick={onNewGame}
+            className="mt-8 w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-base transition-colors cursor-pointer"
+          >
+            Chơi lại từ đầu
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (hud.screen === 'GAME_OVER') {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#0b0406]/92 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[#120a0d] border border-red-900/70 rounded-2xl p-8 text-center">
+          <div className="text-xs font-mono-data tracking-[0.22em] text-red-400">MẤT TÍN HIỆU SINH HIỆU</div>
+          <h2 className="mt-2 font-display text-5xl font-bold text-slate-100">Bạn đã ngã xuống</h2>
+          <p className="mt-3 text-sm text-slate-300">
+            Sinh vật cổ đại đã bắt kịp bạn ở Ngày {hud.day}. Hãy giữ ánh sáng đèn pin và thu hoạch thức ăn trong Nhà kính khi bị thương.
+          </p>
+          <div className="mt-7 flex flex-col gap-3">
+            <button
+              onClick={onRetryCheckpoint}
+              className="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Chơi lại đầu Ngày {hud.day}</span>
+            </button>
+            <button
+              onClick={onNewGame}
+              className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm cursor-pointer"
+            >
+              Bắt đầu ván mới
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* Viền đỏ nhấp nháy khi máu thấp (<= 2) */}
+      {hud.lowHealth && hud.screen === 'PLAYING' && (
+        <div
+          className="fixed inset-0 pointer-events-none z-20 animate-low-health"
+          style={{
+            boxShadow: 'inset 0 0 110px 38px rgba(220, 38, 38, 0.72)',
+          }}
+        />
+      )}
+
+      {/* Viền tối khi bị truy đuổi */}
+      {hud.chased && hud.screen === 'PLAYING' && (
+        <div
+          className="fixed inset-0 pointer-events-none z-20"
+          style={{
+            boxShadow: 'inset 0 0 140px 52px rgba(0, 0, 0, 0.75)',
+          }}
+        />
+      )}
+
+      {/* THANH TRÊN: 3 chỉ số lớn + 5 trái tim máu + thức ăn dự trữ */}
+      <div className="fixed top-3 left-3 right-3 z-30 flex items-start justify-between gap-3 pointer-events-none">
+        {/* Bên trái: 5 trái tim máu & thức ăn dự trữ */}
+        <div className="flex flex-col gap-2 pointer-events-auto">
+          <div className="flex items-center gap-1.5 bg-[#0a1019]/82 border border-slate-700/60 px-3 py-2 rounded-xl backdrop-blur-sm">
+            {Array.from({ length: hud.maxHealth }).map((_, idx) => (
+              <Heart
+                key={idx}
+                className={`w-6 h-6 sm:w-7 sm:h-7 transition-transform ${
+                  idx < hud.health
+                    ? 'fill-red-500 text-red-400 scale-100'
+                    : 'fill-slate-800 text-slate-600 scale-90'
+                }`}
+              />
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={onEatFood}
+              disabled={hud.foodReserve <= 0 || hud.health >= hud.maxHealth}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono-data transition-colors cursor-pointer ${
+                hud.foodReserve > 0 && hud.health < hud.maxHealth
+                  ? 'bg-emerald-950/90 border-emerald-500/70 text-emerald-200 hover:bg-emerald-900'
+                  : 'bg-[#0a1019]/75 border-slate-700/50 text-slate-300 disabled:cursor-default'
+              }`}
+              title="Bấm để ăn thức ăn dự trữ (phím F)"
+            >
+              <Utensils className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Thức ăn: {hud.foodReserve}/{hud.maxFoodReserve}</span>
+            </button>
+
+            <button
+              onClick={onUseFlare}
+              disabled={hud.flares <= 0}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0a1019]/75 border border-orange-500/50 text-xs font-mono-data text-orange-200 hover:bg-orange-950/60 disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              title="Ném pháo sáng đẩy lùi quái vật (phím Q)"
+            >
+              <Flame className="w-3.5 h-3.5 text-orange-400" />
+              <span>{hud.flares} (Q)</span>
+            </button>
+          </div>
+
+          {/* Thanh nguyên liệu nhanh để chế tạo */}
+          <button
+            onClick={() => setShowCrafting(true)}
+            className="self-start flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#0a1019]/78 border border-slate-700/60 hover:border-amber-400/70 text-[11px] font-mono-data text-slate-200 cursor-pointer"
+            title="Mở Bàn chế tạo 3x3 (phím C)"
+          >
+            {MATERIAL_LIST.map((m) => (
+              <span key={m} className="flex items-center gap-1">
+                <span
+                  className="w-2.5 h-2.5 rounded-xs"
+                  style={{ backgroundColor: MATERIALS[m].color }}
+                />
+                <span>{hud.inventory[m]}</span>
+              </span>
+            ))}
+          </button>
+        </div>
+
+        {/* Giữa: 3 chỉ số lớn duy nhất (Khí quyển %, Ngày, Mảnh di vật) */}
+        <div className="hidden md:flex items-center gap-6 bg-[#0a1019]/82 border border-slate-700/60 px-5 py-2.5 rounded-xl backdrop-blur-sm font-mono-data">
+          <div>
+            <div className="text-[11px] text-slate-400">Khí quyển</div>
+            <div className="text-xl font-bold text-emerald-400">{hud.atmosphere}%</div>
+          </div>
+          <div className="h-7 w-px bg-slate-700/70" />
+          <div>
+            <div className="text-[11px] text-slate-400 flex items-center gap-1">
+              {hud.isNight ? <Moon className="w-3 h-3 text-indigo-300" /> : <Sun className="w-3 h-3 text-amber-300" />}
+              <span>Ngày</span>
+            </div>
+            <div className="text-xl font-bold text-slate-100">{hud.day}/10</div>
+          </div>
+          <div className="h-7 w-px bg-slate-700/70" />
+          <div>
+            <div className="text-[11px] text-slate-400">Di vật</div>
+            <div className="text-xl font-bold text-amber-400">{hud.relics}/3</div>
+          </div>
+        </div>
+
+        {/* Bên phải: Nút Chế tạo, Nhật kí, Âm thanh, Tạm dừng */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            onClick={() => setShowCrafting(true)}
+            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-500/18 border border-amber-400/60 text-amber-200 hover:bg-amber-500/28 text-xs font-semibold cursor-pointer"
+            title="Mở Bàn chế tạo 3x3 kiểu Minecraft (phím C)"
+          >
+            <Hammer className="w-4 h-4 text-amber-400" />
+            <span className="hidden sm:inline">Chế tạo</span>
+          </button>
+          <button
+            onClick={() => {
+              setShowLogs(true);
+              onMarkLogsRead();
+            }}
+            className="relative p-2.5 rounded-xl bg-[#0a1019]/82 border border-slate-700/60 text-slate-200 hover:bg-slate-800 cursor-pointer"
+            title="Nhật kí nghiên cứu"
+          >
+            <BookOpen className="w-5 h-5" />
+            {hud.unreadLogs > 0 && (
+              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-500 text-[10px] font-bold text-slate-950 flex items-center justify-center">
+                {hud.unreadLogs}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => setShowAudio((v) => !v)}
+            className="p-2.5 rounded-xl bg-[#0a1019]/82 border border-slate-700/60 text-slate-200 hover:bg-slate-800 cursor-pointer"
+            title="Âm thanh"
+          >
+            {audio.muted ? <VolumeX className="w-5 h-5 text-red-400" /> : <Volume2 className="w-5 h-5" />}
+          </button>
+          <button
+            onClick={onPauseToggle}
+            className="p-2.5 rounded-xl bg-[#0a1019]/82 border border-slate-700/60 text-slate-200 hover:bg-slate-800 cursor-pointer"
+            title="Tạm dừng"
+          >
+            {hud.screen === 'PAUSED' ? <Play className="w-5 h-5" /> : <Pause className="w-5 h-5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Chỉ số gọn cho màn hình điện thoại */}
+      <div className="fixed top-24 left-3 z-30 flex md:hidden items-center gap-3 bg-[#0a1019]/80 border border-slate-700/60 px-3 py-1.5 rounded-lg text-xs font-mono-data pointer-events-none">
+        <span className="text-emerald-400">{hud.atmosphere}%</span>
+        <span className="text-slate-600">·</span>
+        <span className="text-slate-100">Ngày {hud.day}/10</span>
+        <span className="text-slate-600">·</span>
+        <span className="text-amber-400">{hud.relics}/3</span>
+      </div>
+
+      {/* NHIỆM VỤ HIỆN TẠI DUY NHẤT */}
+      <div className="fixed top-20 md:top-20 left-1/2 -translate-x-1/2 z-20 max-w-md w-[calc(100%-24px)] pointer-events-none hidden sm:flex justify-center">
+        <div className="bg-[#0a1019]/86 border border-amber-500/45 rounded-xl px-4 py-2 text-center backdrop-blur-sm">
+          <div className="text-[11px] text-amber-300/90 font-medium">
+            {hud.currentZoneName} · Còn {hud.questDistance}m · {diff.name}
+            {hud.day === 10 && hud.isNight && ` · Phong ấn ${hud.pillarsSealed}/4`}
+          </div>
+          <div className="text-sm sm:text-base font-semibold text-slate-100 mt-0.5">
+            {hud.questTitle}
+          </div>
+          {hud.missingBuildHint && (
+            <div className="text-[11px] text-red-300 font-medium mt-0.5">
+              {hud.missingBuildHint}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Banner chuyển chương / ngày */}
+      {hud.progressBanner && (
+        <div className="fixed top-1/4 left-1/2 -translate-x-1/2 z-40 pointer-events-none text-center px-6 py-2.5 bg-black/75 border-y border-amber-400/50">
+          <div className="font-display text-2xl sm:text-4xl font-bold tracking-[0.14em] text-amber-300">
+            {hud.progressBanner}
+          </div>
+        </div>
+      )}
+
+      {/* Phụ đề cốt truyện / hướng dẫn */}
+      {hud.subtitle && (
+        <div className="fixed bottom-28 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 max-w-2xl w-[calc(100%-32px)]">
+          <div
+            className={`px-4 py-2.5 rounded-xl bg-black/82 border text-center backdrop-blur-sm ${
+              hud.subtitleTone === 'horror'
+                ? 'border-red-500/60 text-red-100'
+                : hud.subtitleTone === 'warning'
+                  ? 'border-amber-500/60 text-amber-100'
+                  : 'border-slate-700/70 text-slate-100'
+            }`}
+          >
+            <div className="flex items-center justify-center gap-3 text-[11px] font-semibold tracking-wider opacity-80">
+              <span>{hud.subtitleSpeaker}</span>
+              {hud.tutorialStep >= 0 && (
+                <button
+                  onClick={onSkipTutorial}
+                  className="underline text-amber-300 hover:text-amber-200 cursor-pointer"
+                >
+                  Bỏ qua hướng dẫn
+                </button>
+              )}
+            </div>
+            <p className="text-sm sm:text-base mt-0.5 leading-snug">{hud.subtitle}</p>
+          </div>
+        </div>
+      )}
+
+      {/* KHU VỰC ĐIỀU KHIỂN DƯỚI: Joystick (trái) & 1 NÚT HÀNH ĐỘNG DUY NHẤT (phải) */}
+      <div className="fixed bottom-5 left-5 right-5 z-30 flex items-end justify-between pointer-events-none">
+        {/* Joystick cảm ứng cho điện thoại / kéo chuột */}
+        <div
+          onPointerDown={handleJoyStart}
+          onPointerMove={handleJoyMove}
+          onPointerUp={handleJoyEnd}
+          onPointerCancel={handleJoyEnd}
+          className="pointer-events-auto relative w-24 h-24 rounded-full bg-slate-900/55 border border-slate-500/45 flex items-center justify-center md:opacity-55 hover:opacity-100 transition-opacity touch-none"
+        >
+          <div
+            className="w-10 h-10 rounded-full bg-slate-200/70 shadow-lg"
+            style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+          />
+        </div>
+
+        {/* Mục tiêu gọn trên mobile ngay phía trên nút hành động */}
+        <div className="pointer-events-auto flex flex-col items-end gap-2">
+          <div className="sm:hidden max-w-[200px] text-right bg-[#0a1019]/84 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs text-slate-100">
+            <div className="text-amber-300 text-[10px]">{hud.questDistance}m</div>
+            <div className="font-semibold leading-tight">{hud.questTitle}</div>
+          </div>
+
+          <button
+            onClick={onAction}
+            className={`min-w-[148px] sm:min-w-[180px] h-16 sm:h-20 px-6 rounded-2xl font-display text-xl sm:text-2xl font-bold tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              hud.canAct
+                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-target-pulse'
+                : 'bg-slate-800/85 border border-slate-600/60 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            <Star className={`w-6 h-6 ${hud.canAct ? 'fill-slate-950' : 'text-amber-400'}`} />
+            <span>{hud.canAct ? hud.actionHint : 'HÀNH ĐỘNG'}</span>
+          </button>
+          <span className="hidden md:block text-[11px] text-slate-400 font-mono-data">
+            WASD di chuyển · Phím E / Space để hành động
+          </span>
+        </div>
+      </div>
+
+      {/* Bảng chỉnh âm thanh nhanh */}
+      {showAudio && (
+        <div className="fixed top-16 right-3 z-40 w-72 bg-[#0b111b]/95 border border-slate-700/80 rounded-xl p-4 shadow-2xl">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-sm font-semibold text-slate-100">Cài đặt âm thanh</span>
+            <button onClick={() => setShowAudio(false)} className="text-slate-400 hover:text-white cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <label className="flex items-center justify-between text-xs text-slate-300 mb-3 cursor-pointer">
+            <span>Tắt toàn bộ tiếng</span>
+            <input
+              type="checkbox"
+              checked={audio.muted}
+              onChange={(e) => onUpdateAudio({ muted: e.target.checked })}
+              className="accent-amber-500"
+            />
+          </label>
+          <div className="mb-3">
+            <div className="flex justify-between text-xs text-slate-300 mb-1">
+              <span>Nhạc nền</span>
+              <span className="font-mono-data">{Math.round(audio.musicVolume * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={audio.musicVolume}
+              onChange={(e) => onUpdateAudio({ musicVolume: Number(e.target.value) })}
+              className="w-full audio-slider"
+            />
+          </div>
+          <div className="mb-3">
+            <div className="flex justify-between text-xs text-slate-300 mb-1">
+              <span>Hiệu ứng & Kinh dị</span>
+              <span className="font-mono-data">{Math.round(audio.sfxVolume * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={audio.sfxVolume}
+              onChange={(e) => onUpdateAudio({ sfxVolume: Number(e.target.value) })}
+              className="w-full audio-slider"
+            />
+          </div>
+          <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+            <span>Giọng đọc lời dẫn</span>
+            <input
+              type="checkbox"
+              checked={audio.voiceEnabled}
+              onChange={(e) => onUpdateAudio({ voiceEnabled: e.target.checked })}
+              className="accent-amber-500"
+            />
+          </label>
+        </div>
+      )}
+
+      {/* Bảng Nhật kí nghiên cứu & Kiến thức khoa học */}
+      {showLogs && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-2xl w-full max-h-[82vh] flex flex-col bg-[#0c121c] border border-slate-700 rounded-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+              <div>
+                <h3 className="font-display text-2xl font-bold text-slate-100">Nhật kí & Nghiên cứu</h3>
+                <p className="text-xs text-slate-400">Đã thu thập {hud.collectedLogs.length}/12 bản ghi</p>
+              </div>
+              <button onClick={() => setShowLogs(false)} className="p-2 text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4">
+              {hud.collectedLogs.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-8">
+                  Chưa có bản ghi nào. Hoàn thành nhiệm vụ và khám phá các khu vực để mở khóa nhật kí.
+                </p>
+              ) : (
+                hud.collectedLogs.map((log) => (
+                  <div key={log.id} className="pb-4 border-b border-slate-800/80 last:border-b-0">
+                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                      <span className={log.category === 'KHOA HỌC' ? 'text-emerald-400' : log.category === 'TÍN HIỆU LẠ' ? 'text-red-400' : 'text-amber-400'}>
+                        {log.category}
+                      </span>
+                      <span>·</span>
+                      <span>Ngày {log.day}</span>
+                    </div>
+                    <h4 className="mt-1 text-base font-semibold text-slate-100">{log.title}</h4>
+                    <p className="mt-1 text-sm text-slate-300 leading-relaxed">{log.summary}</p>
+                    {log.scienceNote && (
+                      <p className="mt-2 text-xs text-emerald-300/90 bg-emerald-950/40 rounded-lg px-3 py-2 flex items-start gap-2">
+                        <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>{log.scienceNote}</span>
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lựa chọn cốt truyện lớn ở Lõi Hành Tinh (Ngày 9) */}
+      {hud.choiceModal && (
+        <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-xl w-full bg-[#0d131d] border border-amber-500/50 rounded-2xl p-6 sm:p-8">
+            <div className="text-xs font-mono-data text-amber-400 tracking-wider">QUYẾT ĐỊNH QUAN TRỌNG</div>
+            <h3 className="mt-2 font-display text-3xl font-bold text-slate-100">{hud.choiceModal.question}</h3>
+            <p className="mt-2 text-sm text-slate-300">{hud.choiceModal.subtitle}</p>
+            <div className="mt-5 space-y-3">
+              {hud.choiceModal.options.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => onChooseEndingOption(opt.id)}
+                  disabled={opt.id === 'decipher' && hud.relics < 3}
+                  className="w-full text-left p-4 rounded-xl bg-slate-900/90 border border-slate-700 hover:border-amber-400 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div className="font-semibold text-slate-100">
+                    {opt.label}
+                    {opt.id === 'decipher' && hud.relics < 3 ? ` (Cần 3 di vật — hiện có ${hud.relics})` : ''}
+                  </div>
+                  <div className="text-xs text-slate-400 mt-1">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Menu Tạm dừng */}
+      {hud.screen === 'PAUSED' && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-sm w-full bg-[#0d131d] border border-slate-700 rounded-2xl p-6 text-center">
+            <h3 className="font-display text-4xl font-bold text-slate-100">Tạm dừng</h3>
+            <p className="mt-2 text-xs text-slate-400 font-mono-data">
+              Ngày {hud.day}/10 · Khí quyển {hud.atmosphere}% · Tiến trình đã tự lưu
+            </p>
+            <div className="mt-6 flex flex-col gap-3">
+              <button
+                onClick={onPauseToggle}
+                className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
+              >
+                Tiếp tục chơi
+              </button>
+              <button
+                onClick={onNewGame}
+                className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm cursor-pointer"
+              >
+                Chơi lại từ đầu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Bàn Chế Tạo 3x3 kiểu Minecraft */}
+      {showCrafting && (
+        <CraftingModal
+          difficulty={hud.difficulty}
+          inventory={hud.inventory}
+          hasDrill={hud.hasDrill}
+          onCraft={onCraft}
+          onClose={() => setShowCrafting(false)}
+        />
+      )}
+    </>
+  );
+}
