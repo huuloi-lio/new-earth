@@ -393,9 +393,15 @@ export function drawStructure(
       ctx.fillRect(-8, -58, 16, 70);
       ctx.fillStyle = '#64748b';
       ctx.fillRect(-14, 4, 28, 10);
-      ctx.fillStyle = isOn ? '#fde68a' : '#1e293b';
+      ctx.fillStyle = s.broken ? '#ef4444' : isOn ? '#fde68a' : '#1e293b';
       ctx.fillRect(-10, -68, 20, 14);
-      if (isOn) {
+      if (s.broken) {
+        const spark = Math.sin(time * 22) > 0;
+        ctx.fillStyle = spark ? '#fca5a5' : 'rgba(239, 68, 68, 0.45)';
+        ctx.beginPath();
+        ctx.arc(0, -61, spark ? 14 : 9, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isOn) {
         ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
         ctx.beginPath();
         ctx.arc(0, -61, 18, 0, Math.PI * 2);
@@ -544,6 +550,45 @@ export function drawStructure(
       }
       break;
     }
+    case 'crafting': {
+      // Bàn Chế Tạo 3x3 riêng biệt phong cách pixel-art
+      // Chân bàn kim loại/gỗ
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(-24, -14, 7, 26);
+      ctx.fillRect(17, -14, 7, 26);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-18, -8, 36, 6);
+      // Thân bàn
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(-28, -28, 56, 20);
+      // Mặt bàn lưới 3x3 ấm áp
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(-28, -36, 56, 14);
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 1.5;
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#d97706' : '#c2610c';
+          ctx.fillRect(-18 + c * 12, -34 + r * 4, 11, 3.5);
+          ctx.strokeRect(-18 + c * 12, -34 + r * 4, 11, 3.5);
+        }
+      }
+      // Búa nhỏ & đèn bàn bên cạnh
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-25, -40, 8, 5);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-22, -35, 3, 7);
+      ctx.fillStyle = isOn ? '#fde68a' : '#475569';
+      ctx.fillRect(19, -40, 6, 8);
+      if (isOn) {
+        const glow = 0.22 + Math.sin(time * 3.5) * 0.06;
+        ctx.fillStyle = `rgba(251, 191, 36, ${glow})`;
+        ctx.beginPath();
+        ctx.arc(0, -24, 34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
   }
 
   ctx.restore();
@@ -685,9 +730,20 @@ export function drawCreature(ctx: CanvasRenderingContext2D, c: Creature, time: n
   ctx.translate(c.x, c.y);
   ctx.globalAlpha = c.alpha;
 
-  const wobble = Math.sin(time * (c.state === 'chase' ? 14 : 4) + c.animPhase) * 3;
+  const isFrenzy = c.state === 'frenzy';
+  const wobble = Math.sin(time * (isFrenzy ? 28 : c.state === 'chase' ? 14 : 4) + c.animPhase) * (isFrenzy ? 5 : 3);
   const flicker = c.litAmount > 0.3 ? 0.8 + Math.sin(time * 28) * 0.2 : 1;
   ctx.globalAlpha *= flicker;
+
+  // Quầng đỏ điên cuồng khi đèn tắt/hỏng ở giai đoạn 3
+  if (isFrenzy) {
+    const aura = 0.3 + Math.sin(time * 18 + c.animPhase) * 0.14;
+    ctx.fillStyle = `rgba(239, 68, 68, ${aura})`;
+    ctx.beginPath();
+    ctx.arc(0, -24, 44 + Math.sin(time * 20) * 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.translate((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
+  }
 
   // Bóng nền
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -704,10 +760,10 @@ export function drawCreature(ctx: CanvasRenderingContext2D, c: Creature, time: n
     ctx.beginPath();
     ctx.ellipse(0, -66 + wobble * 0.5, 10, 14, 0, 0, Math.PI * 2);
     ctx.fill();
-    // Hai mắt trắng lạnh phát sáng
-    ctx.fillStyle = c.state === 'chase' ? '#ff2a3c' : '#f1f5f9';
-    ctx.fillRect(-5, -70 + wobble * 0.5, 3, 4);
-    ctx.fillRect(2, -68 + wobble * 0.5, 3, 4);
+    // Hai mắt trắng lạnh phát sáng (đỏ rực khi đuổi / nổi điên)
+    ctx.fillStyle = isFrenzy || c.state === 'chase' ? '#ff2a3c' : '#f1f5f9';
+    ctx.fillRect(-5, -70 + wobble * 0.5, isFrenzy ? 4 : 3, isFrenzy ? 5 : 4);
+    ctx.fillRect(2, -68 + wobble * 0.5, isFrenzy ? 4 : 3, isFrenzy ? 5 : 4);
   } else if (c.type === 'crawler') {
     // Sinh vật bò nhiều mắt
     ctx.fillStyle = '#0d0912';
@@ -776,13 +832,51 @@ export function drawCreature(ctx: CanvasRenderingContext2D, c: Creature, time: n
     ctx.beginPath();
     ctx.arc(0, -44 + wobble, 6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#090d14';
+    ctx.fillStyle = isFrenzy ? '#ff2a3c' : '#090d14';
     ctx.beginPath();
-    ctx.arc(0, -44 + wobble, 2.5, 0, Math.PI * 2);
+    ctx.arc(0, -44 + wobble, isFrenzy ? 3.5 : 2.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
   ctx.restore();
+}
+
+/** Vẽ đôi mắt đỏ rực của quái vật đang nổi điên nổi lên trên màn đêm tối đen */
+export function drawFrenziedEyesOverlay(
+  ctx: CanvasRenderingContext2D,
+  creatures: Creature[],
+  camX: number,
+  camY: number,
+  time: number
+): void {
+  for (const c of creatures) {
+    if (c.state !== 'frenzy' || c.alpha <= 0.02) continue;
+    const sx = c.x - camX;
+    const sy = c.y - camY - (c.type === 'stalker' ? 66 : c.type === 'behemoth' ? 40 : c.type === 'observer' ? 42 : 12);
+    const pulse = 0.78 + Math.sin(time * 22 + c.animPhase) * 0.22;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = `rgba(239, 68, 68, ${0.26 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff2a3c';
+    ctx.shadowColor = '#ef4444';
+    ctx.shadowBlur = 14;
+    if (c.type === 'crawler') {
+      [-9, -4, 0, 4, 9].forEach((ex, i) => {
+        ctx.fillRect(ex - 1.5, -2 + (i % 2) * 3, 3.5, 3.5);
+      });
+    } else if (c.type === 'behemoth') {
+      ctx.fillRect(-11, -4, 6, 6);
+      ctx.fillRect(5, -3, 6, 6);
+      ctx.fillRect(-2, 5, 4, 4);
+    } else {
+      ctx.fillRect(-6, -2, 4, 4);
+      ctx.fillRect(3, -1, 4, 4);
+    }
+    ctx.restore();
+  }
 }
 
 /** Vẽ vòng sáng vàng đánh dấu mục tiêu hiện tại */
@@ -900,7 +994,8 @@ export function drawLightingOverlay(
   playerY: number,
   flashAngle: number,
   blackout: boolean,
-  lampFlicker: number
+  lampFlicker: number,
+  pitchBlack = false
 ): void {
   if (darknessAlpha <= 0.02) return;
   if (lightCanvas.width !== w || lightCanvas.height !== h) {
@@ -920,20 +1015,21 @@ export function drawLightingOverlay(
   // Vùng sáng nhỏ quanh mũ phi hành gia
   const px = playerX - camX;
   const py = playerY - camY;
-  const pGrad = lctx.createRadialGradient(px, py, 16, px, py, 125);
-  pGrad.addColorStop(0, 'rgba(0,0,0,0.95)');
+  const pRad = pitchBlack ? 68 : 125;
+  const pGrad = lctx.createRadialGradient(px, py, 10, px, py, pRad);
+  pGrad.addColorStop(0, pitchBlack ? 'rgba(0,0,0,0.78)' : 'rgba(0,0,0,0.95)');
   pGrad.addColorStop(1, 'rgba(0,0,0,0)');
   lctx.fillStyle = pGrad;
   lctx.beginPath();
-  lctx.arc(px, py, 125, 0, Math.PI * 2);
+  lctx.arc(px, py, pRad, 0, Math.PI * 2);
   lctx.fill();
 
-  // Tia đèn pin cắt qua sương mù
-  const coneLen = blackout ? 280 : 340;
-  const spread = 0.44;
+  // Tia đèn pin cắt qua sương mù (thu hẹp yếu ớt khi tối đen giai đoạn 3)
+  const coneLen = pitchBlack ? 165 : blackout ? 280 : 340;
+  const spread = pitchBlack ? 0.3 : 0.44;
   const cGrad = lctx.createRadialGradient(px, py, 10, px, py, coneLen);
-  cGrad.addColorStop(0, 'rgba(0,0,0,0.96)');
-  cGrad.addColorStop(0.75, 'rgba(0,0,0,0.65)');
+  cGrad.addColorStop(0, pitchBlack ? 'rgba(0,0,0,0.82)' : 'rgba(0,0,0,0.96)');
+  cGrad.addColorStop(0.7, pitchBlack ? 'rgba(0,0,0,0.38)' : 'rgba(0,0,0,0.65)');
   cGrad.addColorStop(1, 'rgba(0,0,0,0)');
   lctx.fillStyle = cGrad;
   lctx.beginPath();
@@ -943,7 +1039,7 @@ export function drawLightingOverlay(
   lctx.fill();
 
   // Vùng sáng từ các công trình & tháp đèn đang hoạt động
-  if (!blackout && lampFlicker > 0.25) {
+  if (!blackout && !pitchBlack && lampFlicker > 0.25) {
     for (const s of structures) {
       if (!s.built || !s.active || s.lightRadius <= 0) continue;
       const sx = s.x - camX;
@@ -964,7 +1060,7 @@ export function drawLightingOverlay(
   ctx.drawImage(lightCanvas, 0, 0);
 
   // Phủ quầng sáng vàng ấm nhẹ lên các tháp đèn
-  if (!blackout && lampFlicker > 0.25) {
+  if (!blackout && !pitchBlack && lampFlicker > 0.25) {
     for (const s of structures) {
       if (!s.built || !s.active || s.kind !== 'lamp') continue;
       const sx = s.x - camX;
@@ -977,6 +1073,20 @@ export function drawLightingOverlay(
       ctx.arc(sx, sy, 130, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  // Đèn báo đỏ nhấp nháy trên tháp đèn bị hỏng để dễ tìm trong bóng tối đặc
+  for (const s of structures) {
+    if (s.kind !== 'lamp' || !s.broken) continue;
+    const sx = s.x - camX;
+    const sy = s.y - camY - 58;
+    const beacon = ctx.createRadialGradient(sx, sy, 2, sx, sy, 52);
+    beacon.addColorStop(0, 'rgba(239, 68, 68, 0.65)');
+    beacon.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = beacon;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 52, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 

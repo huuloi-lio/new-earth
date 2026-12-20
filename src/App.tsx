@@ -5,9 +5,10 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, AlertTriangle, Play, FastForward, SlidersHorizontal, X, Check } from 'lucide-react';
+import { Volume2, VolumeX, AlertTriangle, Play, FastForward, SlidersHorizontal, X, Check, Award } from 'lucide-react';
 import { GameHUD } from './components/GameHUD';
 import { IntroCutscene } from './components/IntroCutscene';
+import { UnlockedEndingsModal } from './components/UnlockedEndingsModal';
 import { DIFFICULTIES, getDifficultyConfig } from './game/crafting';
 import { GameEngine } from './game/engine';
 import { sound } from './game/sound';
@@ -20,6 +21,7 @@ export default function App() {
   const [audio, setAudio] = useState<AudioSettings>(sound.getSettings());
   const [difficulty, setDifficulty] = useState<DifficultyId>('normal');
   const [showDiffModal, setShowDiffModal] = useState(false);
+  const [showEndingsModal, setShowEndingsModal] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -108,6 +110,14 @@ export default function App() {
                 <span>Tiếp tục</span>
               </button>
             )}
+
+            <button
+              onClick={() => setShowEndingsModal(true)}
+              className="w-full sm:w-auto px-5 py-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-500/45 text-amber-200 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Award className="w-4 h-4 text-amber-400" />
+              <span>Kết thúc ({hud.unlockedEndings.length}/4)</span>
+            </button>
           </div>
 
           <p className="relative z-10 mt-4 text-xs text-slate-200/90 max-w-lg drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
@@ -190,6 +200,17 @@ export default function App() {
               </div>
             </div>
           )}
+          {/* Modal xem các kết thúc đã mở khóa */}
+          {showEndingsModal && (
+            <UnlockedEndingsModal
+              unlocked={hud.unlockedEndings}
+              onWatchEnding={(type) => {
+                setShowEndingsModal(false);
+                engineRef.current?.playUnlockedEnding(type);
+              }}
+              onClose={() => setShowEndingsModal(false)}
+            />
+          )}
         </div>
       )}
 
@@ -211,6 +232,7 @@ export default function App() {
           onEatFood={() => engineRef.current?.consumeFood()}
           onUseFlare={() => engineRef.current?.useFlare()}
           onCraft={(recipe) => engineRef.current?.craftRecipe(recipe) ?? false}
+          onToggleLights={() => engineRef.current?.toggleLights()}
           onTouchMove={(x, y) => engineRef.current?.setTouchMove(x, y)}
           onPauseToggle={() =>
             engineRef.current?.setScreen(hud.screen === 'PAUSED' ? 'PLAYING' : 'PAUSED')
@@ -221,6 +243,9 @@ export default function App() {
           onUpdateAudio={updateAudio}
           onMarkLogsRead={() => engineRef.current?.markLogsRead()}
           onChooseEndingOption={(opt) => engineRef.current?.chooseEndingOption(opt)}
+          onToggleMute={toggleMute}
+          onReturnMenu={() => engineRef.current?.returnToMenu()}
+          onWatchEnding={(type) => engineRef.current?.playUnlockedEnding(type)}
         />
       )}
 

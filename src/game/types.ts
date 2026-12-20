@@ -48,7 +48,8 @@ export type StructureId =
   | 'seal_pillar_3'
   | 'seal_pillar_4'
   | 'observatory_dish'
-  | 'core_altar';
+  | 'core_altar'
+  | 'crafting_bench';
 
 export interface Structure {
   id: StructureId;
@@ -79,7 +80,8 @@ export interface Structure {
     | 'housing'
     | 'pillar'
     | 'dish'
-    | 'altar';
+    | 'altar'
+    | 'crafting';
 }
 
 export type CreatureType =
@@ -94,6 +96,7 @@ export type CreatureState =
   | 'patrol'
   | 'stare'
   | 'chase'
+  | 'frenzy'
   | 'retreat'
   | 'vanished';
 
@@ -200,16 +203,18 @@ export interface QuestDef {
     | 'seal_pillar'
     | 'choice_terra'
     | 'ending_ship'
-    | 'ending_core';
+    | 'ending_core'
+    | 'craft';
   structureId?: StructureId;
   collectibleId?: string;
+  requiredCraftId?: string; // Bắt buộc chế tạo đúng vật phẩm này tại Bàn Chế Tạo
   logId?: string;
   atmosphereGain: number;
   isSideQuest?: boolean;
   triggerNight?: boolean; // Chuyển sang đêm khi xong nhiệm vụ này
   advanceDay?: boolean;   // Sang ngày mới sau khi hoàn tất
   narration?: string;     // Lời dẫn/phụ đề khi hoàn tất hoặc bắt đầu
-  scareEvent?: 'greenhouse_shadow' | 'radio_whisper' | 'door_knock' | 'footprint_glitch' | 'blackout_start' | 'rad_storm' | 'crew_call' | 'final_swarm';
+  scareEvent?: 'greenhouse_shadow' | 'radio_whisper' | 'door_knock' | 'footprint_glitch' | 'blackout_start' | 'stage3_lamp_out' | 'rad_storm' | 'crew_call' | 'final_swarm';
   optionalChoice?: {
     question: string;
     subtitle: string;
@@ -272,6 +277,7 @@ export interface SaveData {
   hasSeenTutorial: boolean;
   hasSeenHurtHint: boolean;
   sideQuestsDone: string[];
+  jumpscares?: number;
   timestamp: number;
 }
 
@@ -327,7 +333,9 @@ export interface HudSnapshot {
     relics: number;
     logsFound: number;
     sideQuests: number;
+    jumpscares: number;
   };
+  unlockedEndings: EndingType[];
   progressBanner: string | null;
   hasSave: boolean;
   finalNightTimer: number; // >0 trong đêm ngày 10
@@ -335,4 +343,10 @@ export interface HudSnapshot {
   crewRescued: boolean;
   greenhouseWarning: boolean;
   missingBuildHint: string | null;
+  arrowTargetIsMaterial: boolean;
+  frenzyActive: boolean;
+  lampOutageActive: boolean;
+  lightsOn: boolean;
+  requiredCraftId: string | null;
+  openCraftingTrigger: number;
 }

@@ -23,10 +23,17 @@ import {
   Sun,
   Moon,
   Sparkles,
+  AlertTriangle,
+  Award,
+  Home,
+  Lightbulb,
+  LightbulbOff,
 } from 'lucide-react';
 import { MATERIALS, MATERIAL_LIST, getDifficultyConfig, type CraftRecipe } from '../game/crafting';
-import type { AudioSettings, HudSnapshot } from '../game/types';
+import type { AudioSettings, EndingType, HudSnapshot } from '../game/types';
 import { CraftingModal } from './CraftingModal';
+import { ENDING_META, EndingCutscene } from './EndingCutscene';
+import { UnlockedEndingsModal } from './UnlockedEndingsModal';
 
 interface GameHUDProps {
   hud: HudSnapshot;
@@ -35,6 +42,7 @@ interface GameHUDProps {
   onEatFood: () => void;
   onUseFlare: () => void;
   onCraft: (recipe: CraftRecipe) => boolean;
+  onToggleLights: () => void;
   onTouchMove: (x: number, y: number) => void;
   onPauseToggle: () => void;
   onRetryCheckpoint: () => void;
@@ -43,34 +51,10 @@ interface GameHUDProps {
   onUpdateAudio: (next: Partial<AudioSettings>) => void;
   onMarkLogsRead: () => void;
   onChooseEndingOption: (opt: 'continue' | 'stop' | 'decipher') => void;
+  onToggleMute: () => void;
+  onReturnMenu: () => void;
+  onWatchEnding: (type: EndingType) => void;
 }
-
-const ENDING_INFO = {
-  GOOD: {
-    tag: 'KẾT THÚC TỐT',
-    title: 'Bình minh mới',
-    desc: 'Bốn Trụ Phong Ấn đã khóa chặt sinh vật dưới lòng đất. Bầu khí quyển đã trong lành trở lại. Con tàu di cư hạ cánh an toàn xuống Căn cứ Tiên Phong — nền văn minh mới của loài người chính thức bắt đầu.',
-    color: 'text-emerald-300',
-  },
-  BAD: {
-    tag: 'KẾT THÚC XẤU',
-    title: 'Tín hiệu mất hẳn',
-    desc: 'Căn cứ bị bóng tối nuốt chửng trước khi trời sáng. Khi tàu di cư tới nơi, radio chỉ còn lại tiếng thì thầm gọi tên những người đã không còn trên hành tinh này.',
-    color: 'text-red-400',
-  },
-  SECRET: {
-    tag: 'KẾT THÚC BÍ MẬT',
-    title: 'Vòng lặp thứ 7',
-    desc: 'Cả 3 Mảnh Di Vật mở khóa bí mật lớn nhất: những sinh vật dưới lớp băng không phải kẻ thù ngoài hành tinh. Chúng chính là hậu duệ loài người từ vòng lặp di cư trước... đang cố ngăn bạn lặp lại cùng một sai lầm.',
-    color: 'text-sky-300',
-  },
-  CHOICE: {
-    tag: 'KẾT THÚC LỰA CHỌN',
-    title: 'Giấc ngủ vĩnh hằng',
-    desc: 'Bạn tắt toàn bộ máy cải tạo khí quyển. Hành tinh trở lại giấc ngủ lạnh lẽo yên bình. Nhân loại sống khép kín bên trong vòm căn cứ sáng đèn — đánh đổi bầu trời tự do để đổi lấy sự bình yên.',
-    color: 'text-amber-300',
-  },
-};
 
 export function GameHUD({
   hud,
@@ -79,6 +63,7 @@ export function GameHUD({
   onEatFood,
   onUseFlare,
   onCraft,
+  onToggleLights,
   onTouchMove,
   onPauseToggle,
   onRetryCheckpoint,
@@ -87,13 +72,37 @@ export function GameHUD({
   onUpdateAudio,
   onMarkLogsRead,
   onChooseEndingOption,
+  onToggleMute,
+  onReturnMenu,
+  onWatchEnding,
 }: GameHUDProps) {
   const [showLogs, setShowLogs] = useState(false);
   const [showAudio, setShowAudio] = useState(false);
   const [showCrafting, setShowCrafting] = useState(false);
+  const [showUnlockedEndings, setShowUnlockedEndings] = useState(false);
+  const [endingCutsceneDone, setEndingCutsceneDone] = useState(false);
+  const lastEndingType = useRef<EndingType | null>(null);
   const joyOrigin = useRef<{ x: number; y: number } | null>(null);
+  const lastCraftTrigger = useRef(0);
   const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
   const diff = getDifficultyConfig(hud.difficulty);
+
+  useEffect(() => {
+    if (hud.screen === 'ENDING' && hud.endingType !== lastEndingType.current) {
+      lastEndingType.current = hud.endingType;
+      setEndingCutsceneDone(false);
+      setShowUnlockedEndings(false);
+    } else if (hud.screen !== 'ENDING') {
+      lastEndingType.current = null;
+    }
+  }, [hud.screen, hud.endingType]);
+
+  useEffect(() => {
+    if (hud.openCraftingTrigger > 0 && hud.openCraftingTrigger !== lastCraftTrigger.current) {
+      lastCraftTrigger.current = hud.openCraftingTrigger;
+      setShowCrafting(true);
+    }
+  }, [hud.openCraftingTrigger]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -132,15 +141,36 @@ export function GameHUD({
   };
 
   if (hud.screen === 'ENDING' && hud.endingType) {
-    const info = ENDING_INFO[hud.endingType];
-    return (
-      <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-6">
-        <div className="max-w-xl w-full bg-[#0d131d]/95 border border-slate-700/70 rounded-2xl p-8 text-center">
-          <div className={`text-xs font-semibold tracking-[0.2em] ${info.color}`}>{info.tag}</div>
-          <h2 className="mt-2 font-display text-4xl sm:text-5xl font-bold text-slate-100">{info.title}</h2>
-          <p className="mt-4 text-sm sm:text-base text-slate-300 leading-relaxed">{info.desc}</p>
+    if (!endingCutsceneDone) {
+      return (
+        <EndingCutscene
+          endingType={hud.endingType}
+          muted={audio.muted}
+          onToggleMute={onToggleMute}
+          onFinish={() => setEndingCutsceneDone(true)}
+        />
+      );
+    }
 
-          <div className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-3 gap-4 font-mono-data">
+    const meta = ENDING_META[hud.endingType];
+    return (
+      <div className="fixed inset-0 z-50 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="max-w-2xl w-full bg-[#0d131d]/95 border border-slate-700/75 rounded-2xl p-6 sm:p-8 text-center shadow-2xl">
+          <div className={`text-xs font-mono-data font-semibold tracking-[0.22em] ${meta.accent}`}>
+            {meta.fullTitle}
+          </div>
+          <h2 className="mt-2 font-display text-4xl sm:text-5xl font-bold text-slate-100">
+            {meta.title}
+          </h2>
+          <p className="mt-3 text-sm sm:text-base text-slate-300 leading-relaxed">
+            {meta.summaryDesc}
+          </p>
+
+          <div className="mt-6 pt-5 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-4 font-mono-data">
+            <div>
+              <div className="text-xs text-slate-400">Ngày sống sót</div>
+              <div className="text-2xl font-semibold text-slate-100">{hud.endingStats.days}/10</div>
+            </div>
             <div>
               <div className="text-xs text-slate-400">Khí quyển</div>
               <div className="text-2xl font-semibold text-emerald-400">{hud.endingStats.atmosphere}%</div>
@@ -150,18 +180,57 @@ export function GameHUD({
               <div className="text-2xl font-semibold text-amber-400">{hud.endingStats.relics}/3</div>
             </div>
             <div>
-              <div className="text-xs text-slate-400">Nhật kí</div>
-              <div className="text-2xl font-semibold text-sky-400">{hud.endingStats.logsFound}/12</div>
+              <div className="text-xs text-slate-400">Lần jumpscare</div>
+              <div className="text-2xl font-semibold text-red-400">{hud.endingStats.jumpscares}</div>
             </div>
           </div>
 
-          <button
-            onClick={onNewGame}
-            className="mt-8 w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-base transition-colors cursor-pointer"
-          >
-            Chơi lại từ đầu
-          </button>
+          <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {hud.endingType === 'BAD' && (
+              <button
+                onClick={onRetryCheckpoint}
+                className="sm:col-span-2 w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Chơi lại đầu Ngày {hud.day}</span>
+              </button>
+            )}
+            <button
+              onClick={onNewGame}
+              className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Chơi lại từ đầu</span>
+            </button>
+            <button
+              onClick={onReturnMenu}
+              className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-100 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Home className="w-4 h-4" />
+              <span>Về menu chính</span>
+            </button>
+            <button
+              onClick={() => setShowUnlockedEndings(true)}
+              className="sm:col-span-2 w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/45 text-amber-200 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Award className="w-4 h-4 text-amber-400" />
+              <span>Xem các kết thúc đã mở khóa ({hud.unlockedEndings.length}/4)</span>
+            </button>
+          </div>
         </div>
+
+        {showUnlockedEndings && (
+          <UnlockedEndingsModal
+            unlocked={hud.unlockedEndings}
+            onWatchEnding={(type) => {
+              setShowUnlockedEndings(false);
+              setEndingCutsceneDone(false);
+              lastEndingType.current = type;
+              onWatchEnding(type);
+            }}
+            onClose={() => setShowUnlockedEndings(false)}
+          />
+        )}
       </div>
     );
   }
@@ -207,14 +276,28 @@ export function GameHUD({
         />
       )}
 
-      {/* Viền tối khi bị truy đuổi */}
-      {hud.chased && hud.screen === 'PLAYING' && (
+      {/* Viền tối / đỏ khi bị truy đuổi hoặc quái nổi điên */}
+      {(hud.chased || hud.frenzyActive) && hud.screen === 'PLAYING' && (
         <div
           className="fixed inset-0 pointer-events-none z-20"
           style={{
-            boxShadow: 'inset 0 0 140px 52px rgba(0, 0, 0, 0.75)',
+            boxShadow: hud.frenzyActive
+              ? 'inset 0 0 155px 56px rgba(185, 28, 28, 0.72)'
+              : 'inset 0 0 140px 52px rgba(0, 0, 0, 0.75)',
           }}
         />
+      )}
+
+      {/* Banner khẩn cấp khi tắt đèn hoặc hỏng đèn ở Giai đoạn 3 */}
+      {(hud.frenzyActive || hud.lampOutageActive) && hud.screen === 'PLAYING' && (
+        <div className="fixed top-36 sm:top-36 left-1/2 -translate-x-1/2 z-30 max-w-xl w-[calc(100%-24px)] pointer-events-none">
+          <div className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-red-950/90 border border-red-500/80 text-red-100 text-xs sm:text-sm font-bold tracking-wide text-center shadow-[0_0_24px_rgba(239,68,68,0.5)]">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 animate-pulse" />
+            <span>
+              ĐÈN TẮT / HỎNG · TẤT CẢ TỐI ĐEN · QUÁI VẬT ĐANG NỔI ĐIÊN — HÃY SỬA/BẬT ĐÈN!
+            </span>
+          </div>
+        </div>
       )}
 
       {/* THANH TRÊN: 3 chỉ số lớn + 5 trái tim máu + thức ăn dự trữ */}
@@ -299,8 +382,26 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Bên phải: Nút Chế tạo, Nhật kí, Âm thanh, Tạm dừng */}
+        {/* Bên phải: Nút Đèn, Chế tạo, Nhật kí, Âm thanh, Tạm dừng */}
         <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            onClick={onToggleLights}
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+              hud.lightsOn && !hud.lampOutageActive
+                ? 'bg-[#0a1019]/82 border-amber-400/50 text-amber-200 hover:bg-slate-800'
+                : 'bg-red-950/90 border-red-500/80 text-red-200 hover:bg-red-900'
+            }`}
+            title="Bật/tắt đèn căn cứ (phím L). Từ Giai đoạn 3 tắt đèn sẽ làm tất cả tối đen và quái vật nổi điên!"
+          >
+            {hud.lightsOn && !hud.lampOutageActive ? (
+              <Lightbulb className="w-4 h-4 text-amber-300" />
+            ) : (
+              <LightbulbOff className="w-4 h-4 text-red-400" />
+            )}
+            <span className="hidden sm:inline">
+              {hud.lightsOn && !hud.lampOutageActive ? 'Đèn (L)' : 'Bật đèn'}
+            </span>
+          </button>
           <button
             onClick={() => setShowCrafting(true)}
             className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-500/18 border border-amber-400/60 text-amber-200 hover:bg-amber-500/28 text-xs font-semibold cursor-pointer"
@@ -361,7 +462,11 @@ export function GameHUD({
             {hud.questTitle}
           </div>
           {hud.missingBuildHint && (
-            <div className="text-[11px] text-red-300 font-medium mt-0.5">
+            <div
+              className={`text-[11px] font-medium mt-0.5 ${
+                hud.arrowTargetIsMaterial ? 'text-emerald-300' : 'text-red-300'
+              }`}
+            >
               {hud.missingBuildHint}
             </div>
           )}
@@ -566,7 +671,9 @@ export function GameHUD({
                 >
                   <div className="font-semibold text-slate-100">
                     {opt.label}
-                    {opt.id === 'decipher' && hud.relics < 3 ? ` (Cần 3 di vật — hiện có ${hud.relics})` : ''}
+                    {opt.id === 'decipher' && hud.relics < 3 && hud.collectedLogs.length < 12
+                      ? ` (Cần 3 di vật hoặc 12 nhật kí — hiện có ${hud.relics}/3 di vật, ${hud.collectedLogs.length}/12 nhật kí)`
+                      : ''}
                   </div>
                   <div className="text-xs text-slate-400 mt-1">{opt.desc}</div>
                 </button>
@@ -607,6 +714,7 @@ export function GameHUD({
           difficulty={hud.difficulty}
           inventory={hud.inventory}
           hasDrill={hud.hasDrill}
+          requiredCraftId={hud.requiredCraftId}
           onCraft={onCraft}
           onClose={() => setShowCrafting(false)}
         />

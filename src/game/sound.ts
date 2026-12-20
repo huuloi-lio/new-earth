@@ -747,6 +747,73 @@ class SoundEngine {
     osc.stop(now + 0.72);
   }
 
+  /** Hợp âm nền điện ảnh khác biệt rõ giữa các cảnh kết */
+  public playEndingChord(mood: 'hope' | 'sad' | 'mystery' | 'dread'): void {
+    if (!this.ctx || !this.musicGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const chords: Record<typeof mood, number[]> = {
+      hope: [261.63, 329.63, 392.0, 523.25],     // C major ấm áp hi vọng
+      sad: [220.0, 261.63, 329.63, 392.0],       // A minor buồn lắng
+      mystery: [196.0, 293.66, 369.99, 440.0],   // G Lydian kỳ bí thiêng liêng
+      dread: [73.42, 77.78, 110.0, 116.54],      // Lệch tông rợn người
+    };
+    const freqs = chords[mood];
+    const dur = mood === 'dread' ? 3.8 : 4.6;
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx!.createOscillator();
+      const filter = this.ctx!.createBiquadFilter();
+      const gain = this.ctx!.createGain();
+      osc.type = mood === 'dread' ? 'sawtooth' : mood === 'hope' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      if (mood === 'dread') {
+        osc.frequency.linearRampToValueAtTime(f * 0.94, now + dur);
+      }
+      filter.type = 'lowpass';
+      filter.frequency.value = mood === 'hope' ? 1400 : mood === 'dread' ? 340 : 900;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime((mood === 'hope' ? 0.08 : 0.06) / (idx === 0 ? 0.85 : 1), now + 0.8);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(filter).connect(gain).connect(this.musicGain!);
+      osc.start(now);
+      osc.stop(now + dur + 0.1);
+    });
+  }
+
+  /** Tiếng chim hót nhẹ ở cảnh bình minh Kết Tốt */
+  public playBirdChirp(): void {
+    if (!this.ctx || !this.sfxGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const base = 1850 + Math.random() * 650;
+    [0, 0.11].forEach((offset, i) => {
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(base + i * 280, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(base + 520 + i * 220, now + offset + 0.07);
+      g.gain.setValueAtTime(0.001, now + offset);
+      g.gain.linearRampToValueAtTime(0.055, now + offset + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.09);
+      osc.connect(g).connect(this.sfxGain!);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.1);
+    });
+  }
+
+  /** Tiếng ping radio vọng không lời đáp trong Kết Xấu */
+  public playBeaconPing(): void {
+    if (!this.ctx || !this.sfxGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1040, now);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.connect(g).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.48);
+  }
+
   /** Đọc lời dẫn tiếng Việt trầm chậm qua Web Speech API (nếu trình duyệt hỗ trợ) */
   public speak(text: string, tone: 'serious' | 'whisper' | 'calm' = 'serious'): void {
     if (this.settings.muted || !this.settings.voiceEnabled) return;

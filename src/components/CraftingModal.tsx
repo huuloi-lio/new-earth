@@ -4,7 +4,7 @@
  * - Chi phí nguyên liệu tự động tăng theo chế độ khó đã chọn
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Hammer, Trash2, X, ArrowRight, Check } from 'lucide-react';
 import {
   CRAFT_RECIPES,
@@ -21,6 +21,7 @@ interface CraftingModalProps {
   difficulty: DifficultyId;
   inventory: Record<MaterialId, number>;
   hasDrill: boolean;
+  requiredCraftId?: string | null;
   onCraft: (recipe: CraftRecipe) => boolean;
   onClose: () => void;
 }
@@ -29,6 +30,7 @@ export function CraftingModal({
   difficulty,
   inventory,
   hasDrill,
+  requiredCraftId,
   onCraft,
   onClose,
 }: CraftingModalProps) {
@@ -36,6 +38,15 @@ export function CraftingModal({
   const [selectedMat, setSelectedMat] = useState<MaterialId>('scrap');
   const [grid, setGrid] = useState<(MaterialId | null)[]>(Array(9).fill(null));
   const [activeRecipe, setActiveRecipe] = useState<CraftRecipe | null>(null);
+
+  useEffect(() => {
+    if (!requiredCraftId) return;
+    const req = CRAFT_RECIPES.find((r) => r.id === requiredCraftId);
+    if (req) {
+      setActiveRecipe(req);
+      setGrid([...req.pattern]);
+    }
+  }, [requiredCraftId]);
 
   const matchedRecipe = matchRecipeGrid(grid);
   const displayRecipe = matchedRecipe || activeRecipe;
@@ -63,6 +74,10 @@ export function CraftingModal({
     const target = matchedRecipe || activeRecipe;
     if (!target) return;
     if (onCraft(target)) {
+      if (target.id === requiredCraftId) {
+        onClose();
+        return;
+      }
       if (target.id === 'mining_drill') {
         setGrid(Array(9).fill(null));
         setActiveRecipe(null);
@@ -101,6 +116,7 @@ export function CraftingModal({
             {CRAFT_RECIPES.map((r) => {
               const affordable = canAfford(r);
               const ownedDrill = r.id === 'mining_drill' && hasDrill;
+              const isRequired = r.id === requiredCraftId;
               const costs = getRecipeCosts(r, diff.resourceCostMult);
               return (
                 <button
@@ -109,16 +125,23 @@ export function CraftingModal({
                   className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
                     activeRecipe?.id === r.id || matchedRecipe?.id === r.id
                       ? 'bg-slate-800/95 border-amber-400'
-                      : 'bg-slate-900/75 border-slate-800 hover:border-slate-600'
+                      : isRequired
+                        ? 'bg-amber-950/35 border-amber-500/70'
+                        : 'bg-slate-900/75 border-slate-800 hover:border-slate-600'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span
                         className="w-3.5 h-3.5 rounded-sm shrink-0"
                         style={{ backgroundColor: r.iconColor }}
                       />
-                      <span className="text-sm font-semibold text-slate-100">{r.name}</span>
+                      <span className="text-sm font-semibold text-slate-100 truncate">{r.name}</span>
+                      {isRequired && (
+                        <span className="shrink-0 text-[10px] font-bold text-amber-300 border border-amber-400/60 rounded px-1.5 py-0.5">
+                          Cần để tiếp tục
+                        </span>
+                      )}
                     </div>
                     {ownedDrill ? (
                       <span className="text-[11px] text-emerald-400 flex items-center gap-1">
