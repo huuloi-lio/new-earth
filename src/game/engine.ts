@@ -14,7 +14,7 @@ import {
   type CraftRecipe,
 } from './crafting';
 import { drawJumpscare } from './jumpscare';
-import { QUESTS, STORY_LOGS, TUTORIAL_STEPS } from './quests';
+import { CHOICE_QUESTS, QUESTS, SECRET_QUESTS, STORY_LOGS, TUTORIAL_STEPS } from './quests';
 import { sound } from './sound';
 import {
   drawCollectibles,
@@ -24,6 +24,8 @@ import {
   drawFoodDrops,
   drawFootsteps,
   drawFrenziedEyesOverlay,
+  drawFuelBeaconsOverlay,
+  drawFuelDrops,
   drawHarvestNodes,
   drawLightingOverlay,
   drawParticles,
@@ -43,6 +45,7 @@ import type {
   EndingType,
   FoodDrop,
   FootstepMark,
+  FuelDrop,
   HarvestNode,
   HudSnapshot,
   MaterialId,
@@ -57,11 +60,13 @@ import type {
 import {
   BASE_CENTER_X,
   BASE_CENTER_Y,
+  FUEL_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   createInitialCollectibles,
   createInitialCreatures,
   createInitialFoodDrops,
+  createInitialFuelDrops,
   createInitialHarvestNodes,
   createInitialResourceNodes,
   createInitialStructures,
@@ -104,9 +109,11 @@ export class GameEngine {
   private playerDir = -Math.PI / 2;
   private flashAngle = -Math.PI / 2;
   private health = 5;
-  private readonly maxHealth = 5;
+  private maxHealth = 5;
   private foodReserve = 0;
   private readonly maxFoodReserve = 5;
+  private energy = 100;
+  private lowEnergyWarned = false;
   private inventory: Record<MaterialId, number> = { scrap: 2, ice: 1, biomass: 1, crystal: 1 };
   private flares = 1;
   private hasDrill = false;
@@ -163,6 +170,10 @@ export class GameEngine {
   private lightsOn = true;
   private frenzyActive = false;
   private openCraftingTrigger = 0;
+  private craftingModalOpen = false;
+  private endingBranch: 'GOOD' | 'CHOICE' | 'SECRET' | null = null;
+  private branchQuestIndex = 0;
+  private nightmareAmbushTimer = 9;
 
   // Hướng dẫn & phụ đề
   private tutorialStep = -1;
@@ -181,9 +192,10 @@ export class GameEngine {
   private harvestNodes: HarvestNode[] = createInitialHarvestNodes();
   private resourceNodes: ResourceNode[] = createInitialResourceNodes();
   private foodDrops: FoodDrop[] = createInitialFoodDrops(10);
+  private fuelDrops: FuelDrop[] = createInitialFuelDrops();
   private collectibles: Collectible[] = createInitialCollectibles();
   private trees: WorldTree[] = createInitialTrees();
-  private creatures: Creature[] = createInitialCreatures();
+  private creatures: Creature[] = createInitialCreatures(2);
   private footsteps: FootstepMark[] = [];
   private particles: Particle[] = [];
 
@@ -206,6 +218,8 @@ export class GameEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
   }
 
   private loadUnlockedEndings(): void {
@@ -269,8 +283,22 @@ export class GameEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     sound.stopSpeech();
   }
+
+  private handleWindowBlur = (): void => {
+    this.keys.clear();
+    this.touchVec.x = 0;
+    this.touchVec.y = 0;
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.handleWindowBlur();
+    }
+  };
 
   private handleResize = (): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -289,6 +317,8 @@ export class GameEngine {
       e.preventDefault();
     }
     this.keys.add(k);
+
+    if (this.craftingModalOpen) return;
 
     if (this.screen === 'PLAYING' && !this.choiceModal) {
       if (k === ' ' || k === 'e' || k === 'enter') {
@@ -316,8 +346,20 @@ export class GameEngine {
     this.touchVec.y = y;
   }
 
+  public setCraftingModalOpen(open: boolean): void {
+    this.craftingModalOpen = open;
+    if (open) {
+      this.handleWindowBlur();
+    }
+  }
+
   public setDifficulty(id: DifficultyId): void {
     this.difficulty = id;
+    if (this.screen === 'TITLE') {
+      const diff = getDifficultyConfig(id);
+      this.maxHealth = diff.maxHealth;
+      this.health = diff.maxHealth;
+    }
     this.emitHud();
   }
 
@@ -329,6 +371,8 @@ export class GameEngine {
     this.screen = mode;
     if (mode === 'PLAYING') {
       sound.unlock();
+    } else {
+      this.handleWindowBlur();
     }
     this.emitHud();
   }
@@ -373,8 +417,11 @@ export class GameEngine {
     this.questIndex = 0;
     this.atmosphere = 4;
     this.relics = 0;
-    this.health = 5;
+    this.maxHealth = diff.maxHealth;
+    this.health = diff.maxHealth;
     this.foodReserve = this.difficulty === 'easy' ? 2 : 1;
+    this.energy = 100;
+    this.lowEnergyWarned = false;
     this.inventory =
       this.difficulty === 'easy'
         ? { scrap: 3, ice: 2, biomass: 2, crystal: 2 }
@@ -406,6 +453,9 @@ export class GameEngine {
     this.lampOutageActive = false;
     this.lightsOn = true;
     this.frenzyActive = false;
+    this.endingBranch = null;
+    this.branchQuestIndex = 0;
+    this.nightmareAmbushTimer = 9;
     this.collectedLogIds.clear();
     this.unreadLogs = 0;
 
@@ -420,11 +470,12 @@ export class GameEngine {
 
     this.structures = createInitialStructures();
     this.harvestNodes = createInitialHarvestNodes();
-    this.resourceNodes = createInitialResourceNodes();
+    this.resourceNodes = createInitialResourceNodes(diff.resourceNodeCount);
     this.foodDrops = createInitialFoodDrops(diff.foodDropBonus);
+    this.fuelDrops = createInitialFuelDrops(diff.fuelNodeCount);
     this.collectibles = createInitialCollectibles();
     this.trees = createInitialTrees();
-    this.creatures = createInitialCreatures();
+    this.creatures = createInitialCreatures(diff.extraCreatures);
     this.particles = [];
     this.footsteps = [];
     this.seedStrangeMarks();
@@ -463,6 +514,7 @@ export class GameEngine {
         relics: this.relics,
         health: this.health,
         foodReserve: this.foodReserve,
+        energy: Math.round(this.energy),
         inventory: { ...this.inventory },
         hasDrill: this.hasDrill,
         flares: this.flares,
@@ -475,6 +527,8 @@ export class GameEngine {
         hasSeenHurtHint: this.hasSeenHurtHint,
         sideQuestsDone: this.sideQuestsDone,
         jumpscares: this.jumpscareCount,
+        endingBranch: this.endingBranch,
+        branchQuestIndex: this.branchQuestIndex,
         timestamp: Date.now(),
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -495,8 +549,10 @@ export class GameEngine {
       this.questIndex = clamp(data.questIndex || 0, 0, QUESTS.length - 1);
       this.atmosphere = clamp(data.atmosphere || 4, 4, 100);
       this.relics = clamp(data.relics || 0, 0, 3);
-      this.health = Math.max(3, clamp(data.health || 5, 1, this.maxHealth));
+      this.health = clamp(data.health || this.maxHealth, 1, this.maxHealth);
       this.foodReserve = clamp(data.foodReserve || 1, 0, this.maxFoodReserve);
+      this.energy = clamp(data.energy ?? 100, 0, 100);
+      this.lowEnergyWarned = this.energy <= 20;
       if (data.inventory) this.inventory = { ...data.inventory };
       this.hasDrill = Boolean(data.hasDrill);
       this.flares = data.flares ?? 1;
@@ -505,6 +561,8 @@ export class GameEngine {
       this.hasSeenHurtHint = Boolean(data.hasSeenHurtHint);
       this.sideQuestsDone = data.sideQuestsDone || [];
       this.jumpscareCount = data.jumpscares || 0;
+      this.endingBranch = data.endingBranch ?? null;
+      this.branchQuestIndex = data.branchQuestIndex ?? 0;
       this.collectedLogIds = new Set(data.collectedLogIds || []);
 
       const colSet = new Set(data.collectedIds || []);
@@ -551,6 +609,8 @@ export class GameEngine {
   public retryFromCheckpoint(): void {
     this.health = this.maxHealth;
     this.foodReserve = Math.max(1, this.foodReserve);
+    this.energy = Math.max(55, this.energy);
+    this.lowEnergyWarned = false;
     this.playerX = BASE_CENTER_X;
     this.playerY = BASE_CENTER_Y + 95;
     this.invulnTimer = 2.6;
@@ -592,34 +652,79 @@ export class GameEngine {
   }
 
   public chooseEndingOption(opt: 'continue' | 'stop' | 'decipher'): void {
-    this.choiceModal = null;
+    const curQ = this.getCurrentQuest();
     if (opt === 'stop') {
+      this.choiceModal = null;
       this.terraformingHalted = true;
-      this.endingType = 'CHOICE';
-      this.unlockEnding('CHOICE');
-      this.screen = 'ENDING';
+      this.endingBranch = 'CHOICE';
+      this.branchQuestIndex = 0;
+      this.day = 10;
+      this.chapter = 5;
+      this.isNight = false;
+      this.timeOfDay = 0.22;
+      this.radiationStorm = false;
+      this.showBanner('CHƯƠNG 5 · GIẤC NGỦ VĨNH HẰNG');
+      this.showSubtitle(
+        'Bạn chọn dừng cải tạo. Hoàn thành 3 nhiệm vụ cuối để niêm phong mái vòm căn cứ!',
+        'LỰA CHỌN CUỐI',
+        'warning',
+        5.2,
+        true
+      );
       sound.playSealActivate();
+      this.saveProgress();
       this.emitHud();
       return;
     }
     if (opt === 'decipher') {
       if (this.relics >= 3 || this.collectedLogIds.size >= 12) {
-        this.endingType = 'SECRET';
-        this.unlockEnding('SECRET');
-        this.screen = 'ENDING';
+        this.choiceModal = null;
+        this.endingBranch = 'SECRET';
+        this.branchQuestIndex = 0;
+        this.day = 10;
+        this.chapter = 5;
+        this.isNight = false;
+        this.timeOfDay = 0.22;
+        this.radiationStorm = false;
+        this.showBanner('CHƯƠNG 5 · KÝ ỨC VÒNG LẶP');
+        this.showSubtitle(
+          '3 mảnh di vật đã cộng hưởng! Hoàn thành 3 nhiệm vụ cuối để mở sự thật vòng lặp!',
+          'BÍ MẬT CỔ ĐẠI',
+          'science',
+          5.2,
+          true
+        );
         sound.playSealActivate();
+        this.saveProgress();
         this.emitHud();
         return;
       } else {
-        this.showSubtitle('Cần đủ 3 Mảnh Di Vật hoặc 12 nhật kí ký ức để giải mã hoàn toàn vòng lặp.', 'HỆ THỐNG', 'warning', 4);
+        this.choiceModal = curQ.optionalChoice || null;
+        this.showSubtitle(
+          'Cần đủ 3 Mảnh Di Vật hoặc 12 nhật kí ký ức để mở nhánh bí mật.',
+          'HỆ THỐNG',
+          'warning',
+          4
+        );
+        this.emitHud();
+        return;
       }
     }
-    // Tiếp tục cải tạo sang Ngày 10
+    // Tiếp tục cải tạo sang Ngày 10 (nhánh Kết tốt)
+    this.choiceModal = null;
+    this.endingBranch = 'GOOD';
+    this.branchQuestIndex = 0;
     this.completeCurrentQuest();
     this.emitHud();
   }
 
   private getCurrentQuest(): QuestDef {
+    if (this.endingBranch === 'CHOICE') {
+      return CHOICE_QUESTS[clamp(this.branchQuestIndex, 0, CHOICE_QUESTS.length - 1)];
+    }
+    if (this.endingBranch === 'SECRET') {
+      return SECRET_QUESTS[clamp(this.branchQuestIndex, 0, SECRET_QUESTS.length - 1)];
+    }
     return QUESTS[clamp(this.questIndex, 0, QUESTS.length - 1)];
   }
 
@@ -680,6 +785,16 @@ export class GameEngine {
         this.emitHud();
         return;
       }
+      if (quest.kind === 'ending_branch') {
+        const type: EndingType = this.endingBranch === 'SECRET' ? 'SECRET' : 'CHOICE';
+        this.endingType = type;
+        this.unlockEnding(type);
+        this.isNight = false;
+        this.screen = 'ENDING';
+        sound.playSealActivate();
+        this.emitHud();
+        return;
+      }
       // Ở chế độ Khó / Ác Mộng, kiểm tra nguyên liệu trước khi dựng công trình
       if (quest.kind === 'build' && quest.structureId && !this.tryPayBuildCost(quest.structureId)) {
         return;
@@ -729,6 +844,15 @@ export class GameEngine {
     // 5. Nếu đang bị thương & có thức ăn dự trữ -> ăn ngay để hồi 1 máu
     if (this.health < this.maxHealth && this.foodReserve > 0) {
       this.consumeFood();
+      return;
+    }
+
+    // 5b. Nhặt nhiên liệu năng lượng gần người chơi (Than / Dầu / Củi / Pin)
+    const fuel = this.fuelDrops.find(
+      (f) => !f.collected && Math.hypot(this.playerX - f.x, this.playerY - f.y) < 68
+    );
+    if (fuel) {
+      this.collectFuelDrop(fuel);
       return;
     }
 
@@ -787,17 +911,18 @@ export class GameEngine {
   }
 
   private mineResourceNode(node: ResourceNode): void {
+    const diff = getDifficultyConfig(this.difficulty);
     node.amount -= 1;
-    if (node.amount <= 0) node.respawnTimer = 28;
+    if (node.amount <= 0) node.respawnTimer = diff.resourceRespawnSec;
     const gain = this.hasDrill ? 2 : 1;
     this.inventory[node.material] += gain;
     sound.playMineHit();
     this.spawnBurst(node.x, node.y, MATERIALS[node.material].color, 10, 'build');
     this.showSubtitle(
-      `Đã khai thác +${gain} ${MATERIALS[node.material].name}. (Nhấn C để Chế tạo)`,
+      `Đã khai thác +${gain} ${MATERIALS[node.material].name}. (Tới Bàn chế tạo để chế tạo)`,
       'THU THẬP',
       'normal',
-      2.2
+      2.4
     );
     this.emitHud();
   }
@@ -850,7 +975,14 @@ export class GameEngine {
       case 'battery_pack':
         this.blackout = false;
         this.batteryBoostTimer = 45;
-        this.showSubtitle('Pin năng lượng đã kích hoạt! Điện ổn định & đèn pin tăng tầm 45s.', 'CHẾ TẠO', 'normal', 3.6);
+        this.energy = clamp(this.energy + 45, 0, 100);
+        this.lowEnergyWarned = false;
+        this.showSubtitle(
+          `Pin năng lượng đã kích hoạt! +45% năng lượng (${Math.round(this.energy)}%) & đèn pin tăng tầm 45s.`,
+          'CHẾ TẠO',
+          'normal',
+          3.8
+        );
         break;
       case 'mining_drill':
         this.hasDrill = true;
@@ -892,7 +1024,14 @@ export class GameEngine {
         this.showSubtitle('Đã tắt đèn căn cứ. (Từ Giai đoạn 3 tắt đèn sẽ làm quái vật nổi điên!)', 'HỆ THỐNG ĐÈN', 'warning', 3.4);
       }
     } else {
-      if (anyBrokenLamp) {
+      if (this.energy <= 0) {
+        this.showSubtitle(
+          'Hết năng lượng (0%)! Hãy đi nhặt Than, Dầu, Củi hoặc Pin xung quanh để có điện lại!',
+          'HẾT NĂNG LƯỢNG',
+          'horror',
+          4.2
+        );
+      } else if (anyBrokenLamp) {
         this.showSubtitle(
           'Có tháp đèn đang bị hỏng! Hãy đi theo vòng sáng mục tiêu để sửa đèn!',
           'ĐÈN HỎNG',
@@ -906,8 +1045,37 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private collectFuelDrop(f: FuelDrop): void {
+    const diff = getDifficultyConfig(this.difficulty);
+    f.collected = true;
+    f.respawnTimer = diff.fuelRespawnSec;
+    const meta = FUEL_META[f.kind];
+    const gained = Math.max(8, Math.round(f.amount * diff.fuelGainMult));
+    const wasEmpty = this.energy <= 0;
+    this.energy = clamp(this.energy + gained, 0, 100);
+    if (this.energy > 28) this.lowEnergyWarned = false;
+    sound.playAutoPickup();
+    this.spawnBurst(f.x, f.y, meta.color, 12, 'build');
+    if (wasEmpty && !this.lightsOn) {
+      this.showSubtitle(
+        `Đã nhặt ${meta.name} (+${gained}% năng lượng)! Bấm L (hoặc nút Đèn) để bật đèn trở lại!`,
+        'NĂNG LƯỢNG',
+        'warning',
+        3.8
+      );
+    } else {
+      this.showSubtitle(
+        `Đã nhặt ${meta.name} (+${gained}% năng lượng · Hiện có ${Math.round(this.energy)}%)`,
+        'NĂNG LƯỢNG',
+        'normal',
+        2.5
+      );
+    }
+    this.emitHud();
+  }
+
   /** Kích hoạt sự cố mất đèn Giai đoạn 3: tất cả tối đen, quái vật nổi điên truy đuổi */
-  private triggerStage3LampOutage(breakLamp = true): void {
+  private triggerStage3LampOutage(breakLamp = true, outOfEnergy = false): void {
     this.lightsOn = false;
     this.lampOutageActive = true;
     this.frenzyActive = true;
@@ -942,9 +1110,11 @@ export class GameEngine {
     });
 
     this.showSubtitle(
-      breakLamp
-        ? 'CẢNH BÁO! ĐÈN BỊ HỎNG — TẤT CẢ TỐI ĐEN! QUÁI VẬT ĐÃ NỔI ĐIÊN — SỬA ĐÈN NGAY!'
-        : 'ĐÈN ĐÃ TẮT — TẤT CẢ TỐI ĐEN! QUÁI VẬT ĐÃ NỔI ĐIÊN — BẬT LẠI ĐÈN ĐỂ CHÚNG BIẾN MẤT!',
+      outOfEnergy
+        ? 'HẾT NĂNG LƯỢNG! ĐÈN TỰ TẮT — QUÁI VẬT NỔI ĐIÊN! NHẶT THAN/DẦU/CỦI/PIN RỒI BẬT ĐÈN!'
+        : breakLamp
+          ? 'CẢNH BÁO! ĐÈN BỊ HỎNG — TẤT CẢ TỐI ĐEN! QUÁI VẬT ĐÃ NỔI ĐIÊN — SỬA ĐÈN NGAY!'
+          : 'ĐÈN ĐÃ TẮT — TẤT CẢ TỐI ĐEN! QUÁI VẬT ĐÃ NỔI ĐIÊN — BẬT LẠI ĐÈN ĐỂ CHÚNG BIẾN MẤT!',
       'KHẨN CẤP',
       'horror',
       5.5,
@@ -1086,7 +1256,7 @@ export class GameEngine {
           s.buildProgress = 0.25;
         }
         s.broken = false;
-        s.active = true;
+        s.active = !(q.id === 'c1_freeze_heater' || q.id === 'c2_lock_scrubber');
         if (q.kind === 'seal_pillar') {
           sound.playSealActivate();
           this.spawnBurst(s.x, s.y - 40, '#38bdf8', 28, 'seal');
@@ -1185,8 +1355,18 @@ export class GameEngine {
       }
     }
 
-    // Chuyển sang nhiệm vụ kế tiếp
-    if (this.questIndex < QUESTS.length - 1) {
+    // Chuyển sang nhiệm vụ kế tiếp (theo nhánh nếu đã chọn ở Ngày 9)
+    if (this.endingBranch === 'CHOICE') {
+      if (this.branchQuestIndex < CHOICE_QUESTS.length - 1) {
+        this.branchQuestIndex += 1;
+      }
+      this.chapter = this.getCurrentQuest().chapter;
+    } else if (this.endingBranch === 'SECRET') {
+      if (this.branchQuestIndex < SECRET_QUESTS.length - 1) {
+        this.branchQuestIndex += 1;
+      }
+      this.chapter = this.getCurrentQuest().chapter;
+    } else if (this.questIndex < QUESTS.length - 1) {
       this.questIndex += 1;
       const nextQ = this.getCurrentQuest();
       this.chapter = nextQ.chapter;
@@ -1366,6 +1546,48 @@ export class GameEngine {
       this.batteryBoostTimer = Math.max(0, this.batteryBoostTimer - dt);
     }
 
+    // Tiêu hao & nạp năng lượng (Than / Dầu / Củi / Pin) — tụt nhanh hơn ở chế độ khó!
+    const energyDiff = getDifficultyConfig(this.difficulty);
+    const solar = this.structures.find((s) => s.id === 'solar_array');
+    const solarCharging = Boolean(solar?.built && solar.active && !this.isNight);
+    const solarRate =
+      this.difficulty === 'easy' ? 0.65 : this.difficulty === 'hard' ? 0.32 : this.difficulty === 'nightmare' ? 0.2 : 0.48;
+    if (this.lightsOn && !this.lampOutageActive && !this.blackout) {
+      if (this.batteryBoostTimer <= 0) {
+        const baseDrain = this.day <= 3 ? (this.isNight ? 0.92 : 0.54) : this.isNight ? 1.28 : 0.74;
+        const drain = baseDrain * energyDiff.energyDrainMult;
+        const net = (solarCharging ? solarRate : 0) - drain;
+        this.energy = clamp(this.energy + net * dt, 0, 100);
+        if (this.energy <= 20 && this.energy > 0 && !this.lowEnergyWarned) {
+          this.lowEnergyWarned = true;
+          this.showSubtitle(
+            'Năng lượng sắp cạn (dưới 20%)! Hãy đi nhặt Than, Dầu, Củi hoặc Pin để giữ đèn sáng.',
+            'CẢNH BÁO ĐIỆN',
+            'warning',
+            4.2
+          );
+        }
+        if (this.energy <= 0) {
+          this.energy = 0;
+          if (this.day >= 6 || this.chapter >= 3) {
+            this.triggerStage3LampOutage(false, true);
+          } else {
+            this.lightsOn = false;
+            sound.playRadioStatic(0.6, 0.25, 0);
+            this.showSubtitle(
+              'HẾT NĂNG LƯỢNG! Đèn căn cứ đã tự tắt. Hãy đi nhặt Than, Dầu, Củi hoặc Pin để nạp điện!',
+              'MẤT ĐIỆN',
+              'horror',
+              4.8,
+              true
+            );
+          }
+        }
+      }
+    } else if (solarCharging && this.energy < 100) {
+      this.energy = clamp(this.energy + solarRate * 1.6 * dt, 0, 100);
+    }
+
     // Mỏ nguyên liệu tái tạo lại dần
     for (const r of this.resourceNodes) {
       if (r.amount <= 0) {
@@ -1404,6 +1626,24 @@ export class GameEngine {
       }
     }
 
+    // TỰ ĐỘNG NHẶT NHIÊN LIỆU (Than đá, Thùng dầu, Củi khô, Pin năng lượng) khi đi lại gần
+    for (const f of this.fuelDrops) {
+      if (f.collected) {
+        f.respawnTimer -= dt;
+        if (f.respawnTimer <= 0) f.collected = false;
+        continue;
+      }
+      const dist = Math.hypot(this.playerX - f.x, this.playerY - f.y);
+      if (dist < diff.foodAutoPickupRadius + 10) {
+        if (dist > 28) {
+          f.x += (this.playerX - f.x) * Math.min(1, dt * 8);
+          f.y += (this.playerY - f.y) * Math.min(1, dt * 8);
+        } else {
+          this.collectFuelDrop(f);
+        }
+      }
+    }
+
     // Cây thức ăn mọc lại
     for (const n of this.harvestNodes) {
       if (!n.ready) {
@@ -1417,7 +1657,7 @@ export class GameEngine {
     }
 
     // Di chuyển người chơi
-    if (!this.choiceModal && this.jumpscareTimer <= 0) {
+    if (!this.choiceModal && !this.craftingModalOpen && this.jumpscareTimer <= 0) {
       this.updatePlayerMovement(dt);
     }
 
@@ -1470,7 +1710,7 @@ export class GameEngine {
       day: this.day,
       isNight: this.isNight,
       chased,
-      lowHealth: this.health <= 2,
+      lowHealth: this.health <= (this.maxHealth <= 3 ? 1 : 2),
       raining: this.atmosphere >= 45 && !this.radiationStorm,
       radiationStorm: this.radiationStorm,
       oxygenDistanceFactor: oxyFactor,
@@ -1545,10 +1785,11 @@ export class GameEngine {
 
     // Thở trong mũ phi hành gia
     this.breathTimer -= dt;
+    const lowHp = this.health <= (this.maxHealth <= 3 ? 1 : 2);
     if (this.breathTimer <= 0) {
-      this.breathTimer = isChased || this.health <= 2 ? 1.55 : 4.2;
-      if (isChased || this.health <= 2 || this.isNight) {
-        sound.playBreath(isChased || this.health <= 2);
+      this.breathTimer = isChased || lowHp ? 1.55 : 4.2;
+      if (isChased || lowHp || this.isNight) {
+        sound.playBreath(isChased || lowHp);
       }
       this.particles.push({
         x: this.playerX + Math.cos(this.playerDir) * 8,
@@ -1756,7 +1997,64 @@ export class GameEngine {
       }
     }
 
+    // Chế độ Ác mộng (Nightmare): khi đang chạy hoặc bị đuổi, quái có thể bất ngờ xuất hiện ngay trước mặt!
+    const diff = getDifficultyConfig(this.difficulty);
+    if (
+      diff.nightmareAmbush &&
+      this.day >= 4 &&
+      (this.day >= 6 || this.isNight || this.frenzyActive) &&
+      (this.isMoving() || anyChasing) &&
+      this.jumpscareTimer <= 0 &&
+      this.invulnTimer <= 0 &&
+      !this.choiceModal
+    ) {
+      this.nightmareAmbushTimer -= dt * (anyChasing ? 1.25 : 0.9);
+      if (this.nightmareAmbushTimer <= 0) {
+        this.triggerNightmareAmbush(anyChasing);
+        this.nightmareAmbushTimer = anyChasing
+          ? 5.2 + Math.random() * 4.2
+          : 6.8 + Math.random() * 5.2;
+      }
+    }
+
     return anyChasing;
+  }
+
+  /** Quái vật bất ngờ chắn ngay trước mặt người chơi trong chế độ Ác mộng */
+  private triggerNightmareAmbush(alreadyChased: boolean): void {
+    const candidates = this.creatures.filter((c) => {
+      const d = Math.hypot(c.x - this.playerX, c.y - this.playerY);
+      return d > 250 || c.state === 'vanished' || c.state === 'dormant';
+    });
+    if (candidates.length === 0) return;
+
+    // Ưu tiên stalker / crawler / impostor để tạo bất ngờ đúng chất kinh dị
+    const preferred = candidates.filter(
+      (c) => c.type === 'stalker' || c.type === 'crawler' || c.type === 'impostor'
+    );
+    const pool = preferred.length > 0 ? preferred : candidates;
+    const ambusher = pool[Math.floor(Math.random() * pool.length)];
+
+    const spread = (Math.random() - 0.5) * 0.56;
+    const spawnAngle = this.playerDir + spread;
+    const spawnDist = 175 + Math.random() * 55;
+    ambusher.x = clamp(this.playerX + Math.cos(spawnAngle) * spawnDist, 120, WORLD_WIDTH - 120);
+    ambusher.y = clamp(this.playerY + Math.sin(spawnAngle) * spawnDist, 120, WORLD_HEIGHT - 120);
+    ambusher.dir = Math.atan2(this.playerY - ambusher.y, this.playerX - ambusher.x);
+    ambusher.harmless = this.day <= 5;
+    ambusher.state = this.frenzyActive ? 'frenzy' : this.day <= 5 ? 'stare' : 'chase';
+    ambusher.stateTimer = this.day <= 5 ? 0.5 : 0;
+    ambusher.alpha = 1;
+
+    this.scareFlash = 0.55;
+    this.glitchTimer = 0.34;
+    this.shakeTimer = 0.25;
+    this.shakeIntensity = 7;
+    this.spawnBurst(ambusher.x, ambusher.y - 12, '#ef4444', 18, 'smoke');
+    sound.playCreatureGrowl(0, 0.92);
+    if (!alreadyChased && Math.random() < 0.65) {
+      this.showSubtitle('Nó vừa xuất hiện ngay trước mặt bạn!', 'ÁC MỘNG', 'horror', 2.2);
+    }
   }
 
   private triggerJumpscareHit(c: Creature): void {
@@ -1891,6 +2189,7 @@ export class GameEngine {
     drawHarvestNodes(ctx, this.harvestNodes, Boolean(gh?.built), this.elapsed);
     drawResourceNodes(ctx, this.resourceNodes, this.elapsed);
     drawFoodDrops(ctx, this.foodDrops, this.elapsed);
+    drawFuelDrops(ctx, this.fuelDrops, this.elapsed);
     drawCollectibles(ctx, this.collectibles, this.elapsed);
 
     // Vẽ vòng sáng vàng của nhiệm vụ hiện tại (hoặc mỏ nguyên liệu gần nhất nếu thiếu đồ chế tạo!)
@@ -1969,6 +2268,11 @@ export class GameEngine {
     // Đôi mắt đỏ rực của quái vật điên cuồng xuyên qua bóng tối đặc
     if (this.frenzyActive) {
       drawFrenziedEyesOverlay(ctx, this.creatures, this.camX + sx, this.camY + sy, this.elapsed);
+    }
+
+    // Chấm sáng chỉ điểm Than / Dầu / Củi / Pin xuyên bóng tối khi năng lượng thấp hoặc đèn tắt
+    if (this.screen === 'PLAYING' && (this.energy <= 28 || !this.lightsOn || this.lampOutageActive)) {
+      drawFuelBeaconsOverlay(ctx, this.fuelDrops, this.camX + sx, this.camY + sy, this.elapsed);
     }
 
     // Mũi tên vàng chỉ đường quanh người chơi (tự chuyển hướng sang mỏ nguyên liệu nếu đang thiếu đồ chế tạo!)
@@ -2087,6 +2391,30 @@ export class GameEngine {
         }
       }
     }
+
+    // Nếu hết sạch năng lượng và đèn đang tắt -> ưu tiên dẫn đường tới nhiên liệu gần nhất!
+    if (!this.lightsOn && this.energy <= 0) {
+      let bestFuel: FuelDrop | null = null;
+      let bestDist = Infinity;
+      for (const f of this.fuelDrops) {
+        if (f.collected) continue;
+        const d = Math.hypot(f.x - this.playerX, f.y - this.playerY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestFuel = f;
+        }
+      }
+      if (bestFuel) {
+        const meta = FUEL_META[bestFuel.kind];
+        return {
+          x: bestFuel.x,
+          y: bestFuel.y,
+          isMaterial: true,
+          hint: `Hết năng lượng (0%) — Đi theo mũi tên nhặt ${meta.name} (+${meta.energy}%)`,
+        };
+      }
+    }
+
     return { x: q.targetX, y: q.targetY, isMaterial: false, hint: null };
   }
 
@@ -2112,6 +2440,9 @@ export class GameEngine {
       const resNode = this.resourceNodes.find(
         (n) => n.amount > 0 && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 62
       );
+      const nearFuel = this.fuelDrops.find(
+        (f) => !f.collected && Math.hypot(this.playerX - f.x, this.playerY - f.y) < 68
+      );
       const node = gh?.built
         ? this.harvestNodes.find((n) => n.ready && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 70)
         : undefined;
@@ -2127,6 +2458,10 @@ export class GameEngine {
         canAct = true;
         actionHint = `KHAI THÁC ${MATERIALS[resNode.material].shortName.toUpperCase()}`;
         actionType = 'resource';
+      } else if (nearFuel) {
+        canAct = true;
+        actionHint = `NHẶT ${FUEL_META[nearFuel.kind].shortLabel}`;
+        actionType = 'fuel';
       } else if (node) {
         canAct = true;
         actionHint = 'THU HOẠCH';
@@ -2154,6 +2489,8 @@ export class GameEngine {
       maxHealth: this.maxHealth,
       foodReserve: this.foodReserve,
       maxFoodReserve: this.maxFoodReserve,
+      energy: Math.round(this.energy),
+      lowEnergy: this.energy <= 20,
       inventory: { ...this.inventory },
       flares: this.flares,
       hasDrill: this.hasDrill,
@@ -2174,7 +2511,7 @@ export class GameEngine {
       jumpscareActive: this.jumpscareTimer > 0,
       jumpscareCreature: this.jumpscareCreature,
       jumpscarePhase: this.jumpscareTimer > 0 ? 1 - this.jumpscareTimer / this.jumpscareDuration : 0,
-      lowHealth: this.health <= 2,
+      lowHealth: this.health <= (this.maxHealth <= 3 ? 1 : 2),
       chased: this.creatures.some((c) => c.state === 'chase' || c.state === 'frenzy'),
       inSafeLight: this.isInSafeLight(this.playerX, this.playerY),
       blackout: this.blackout,

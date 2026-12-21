@@ -8,33 +8,53 @@ export interface DifficultyConfig {
   id: DifficultyId;
   name: string;
   tagline: string;
+  maxHealth: number;             // Máu tối đa (càng khó càng thấp)
+  extraCreatures: number;        // Số quái vật cộng thêm so với 8 con gốc
   creatureSpeedMult: number;     // Hệ số tốc độ quái vật
   resourceCostMult: number;      // Hệ số nguyên liệu cần nhặt để chế tạo / xây
   detectRadiusMult: number;      // Tầm phát hiện của quái
   foodAutoPickupRadius: number;  // Bán kính tự động nhặt đồ ăn khi đi ngang
   foodDropBonus: number;         // Số đồ ăn rải trên bản đồ (dễ nhiều, khó ít)
+  resourceNodeCount: number;     // Số mỏ nguyên liệu tồn tại trên bản đồ
+  resourceRespawnSec: number;    // Thời gian hồi lại mỏ nguyên liệu (giây)
+  fuelNodeCount: number;         // Số điểm nhiên liệu (Than/Dầu/Củi/Pin) trên bản đồ
+  fuelRespawnSec: number;        // Thời gian hồi lại nhiên liệu (giây)
+  fuelGainMult: number;          // Hệ số năng lượng hồi khi nhặt nhiên liệu
+  energyDrainMult: number;       // Hệ số tốc độ tụt năng lượng
   flashlightBonus: number;       // Độ sáng / tầm đèn pin
+  nightmareAmbush: boolean;      // Quái có thể xuất hiện ngay trước mặt khi đang chạy/bị đuổi
   accentClass: string;
   features: string[];            // Danh sách mô tả rõ từng chế độ có gì
 }
+
+export const BASE_CREATURE_COUNT = 8;
 
 export const DIFFICULTIES: DifficultyConfig[] = [
   {
     id: 'easy',
     name: 'Khám phá (Dễ)',
     tagline: 'Tập trung cốt truyện, ít áp lực truy đuổi.',
+    maxHealth: 6,
+    extraCreatures: 0,
     creatureSpeedMult: 0.78,
     resourceCostMult: 1,
     detectRadiusMult: 0.85,
     foodAutoPickupRadius: 96,
     foodDropBonus: 14,
+    resourceNodeCount: 31,
+    resourceRespawnSec: 20,
+    fuelNodeCount: 18,
+    fuelRespawnSec: 26,
+    fuelGainMult: 1.2,
+    energyDrainMult: 0.7,
     flashlightBonus: 1.15,
+    nightmareAmbush: false,
     accentClass: 'text-emerald-400 border-emerald-500/60',
     features: [
-      'Tốc độ quái vật chậm hơn 22% (×0.78)',
-      'Số nguyên liệu cần nhặt chuẩn (×1)',
-      'Tự động nhặt đồ ăn khi lại gần (bán kính rộng)',
-      'Nhiều gói đồ ăn rơi quanh căn cứ (+14)',
+      'Máu tối đa cao: 6 tim · 8 sinh vật chậm hơn 22%',
+      'Nhiều nguyên liệu (31 mỏ, hồi nhanh) & nhiều nhiên liệu (18 điểm)',
+      'Năng lượng tụt chậm (×0.7), hồi nhiên liệu +20%',
+      'Nguyên liệu chế tạo chuẩn (×1), nhiều đồ ăn (+14)',
       'Đèn pin sáng xa hơn 15%',
     ],
   },
@@ -42,57 +62,84 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     id: 'normal',
     name: 'Sinh tồn (Thường)',
     tagline: 'Cân bằng hoàn hảo giữa khám phá và kinh dị.',
+    maxHealth: 5,
+    extraCreatures: 2,
     creatureSpeedMult: 1.0,
     resourceCostMult: 1,
     detectRadiusMult: 1.0,
     foodAutoPickupRadius: 72,
     foodDropBonus: 10,
+    resourceNodeCount: 25,
+    resourceRespawnSec: 30,
+    fuelNodeCount: 14,
+    fuelRespawnSec: 38,
+    fuelGainMult: 1.0,
+    energyDrainMult: 1.0,
     flashlightBonus: 1.0,
+    nightmareAmbush: false,
     accentClass: 'text-amber-400 border-amber-500/60',
     features: [
-      'Tốc độ quái vật tiêu chuẩn (×1.0)',
-      'Số nguyên liệu cần nhặt tiêu chuẩn (×1)',
-      'Đồ ăn tự động nhặt khi đi ngang qua',
-      '10 gói đồ ăn hồi phục rải quanh bản đồ',
+      'Máu tối đa tiêu chuẩn: 5 tim · 10 sinh vật',
+      '25 mỏ nguyên liệu & 14 điểm nhiên liệu (Than/Dầu/Củi/Pin)',
+      'Năng lượng tụt tiêu chuẩn (×1.0), hồi 100%',
+      'Nguyên liệu chế tạo chuẩn (×1), 10 gói đồ ăn',
       'Cân bằng chuẩn cho 10 ngày sinh tồn',
     ],
   },
   {
     id: 'hard',
     name: 'Áp lực (Khó)',
-    tagline: 'Quái nhanh hơn, phải thu thập nhiều hơn.',
+    tagline: 'Ít máu, quái đông nhanh, năng lượng và nguyên liệu khan hiếm.',
+    maxHealth: 4,
+    extraCreatures: 5,
     creatureSpeedMult: 1.28,
     resourceCostMult: 2,
     detectRadiusMult: 1.22,
     foodAutoPickupRadius: 56,
     foodDropBonus: 7,
+    resourceNodeCount: 18,
+    resourceRespawnSec: 48,
+    fuelNodeCount: 10,
+    fuelRespawnSec: 58,
+    fuelGainMult: 0.8,
+    energyDrainMult: 1.45,
     flashlightBonus: 0.92,
+    nightmareAmbush: false,
     accentClass: 'text-orange-400 border-orange-500/60',
     features: [
-      'Tốc độ quái vật nhanh hơn 28% (×1.28)',
-      'Nguyên liệu cần nhặt gấp đôi (×2)',
-      'Tự động nhặt đồ ăn khi lại gần (tầm ngắn hơn)',
+      'Máu tối đa thấp hơn: 4 tim · 13 sinh vật nhanh +28%',
+      'Khan hiếm: còn 18 mỏ nguyên liệu (×2 chi phí) & 10 điểm nhiên liệu',
+      'Năng lượng tụt nhanh hơn 45% (×1.45), nhặt hồi ít hơn (-20%)',
+      'Hồi mỏ/nhiên liệu chậm hơn nhiều (48s–58s)',
       'Ít đồ ăn hơn, buộc ra ngoài săn tìm',
-      'Quái phát hiện bạn xa hơn 22%',
     ],
   },
   {
     id: 'nightmare',
     name: 'Ác mộng',
     tagline: 'Không khoan nhượng — chỉ dành cho chỉ huy cứng cựa.',
+    maxHealth: 3,
+    extraCreatures: 9,
     creatureSpeedMult: 1.56,
     resourceCostMult: 3,
     detectRadiusMult: 1.4,
     foodAutoPickupRadius: 48,
     foodDropBonus: 5,
+    resourceNodeCount: 14,
+    resourceRespawnSec: 72,
+    fuelNodeCount: 7,
+    fuelRespawnSec: 84,
+    fuelGainMult: 0.62,
+    energyDrainMult: 1.95,
     flashlightBonus: 0.85,
+    nightmareAmbush: true,
     accentClass: 'text-red-400 border-red-500/60',
     features: [
-      'Tốc độ quái vật rất nhanh (×1.56)',
-      'Nguyên liệu cần nhặt gấp ba (×3)',
-      'Đồ ăn hiếm hơn, tự động nhặt khi chạm gần',
+      'Máu cực thấp: chỉ 3 tim · 17 sinh vật cực nhanh (×1.56)',
+      'Khi đang chạy hoặc bị đuổi, quái có thể xuất hiện ngay trước mặt!',
+      'Cực khan hiếm: chỉ 14 mỏ nguyên liệu (×3 chi phí) & 7 điểm nhiên liệu',
+      'Năng lượng tụt gần gấp đôi (×1.95), hồi nhiên liệu chỉ 62%',
       'Đèn pin hẹp hơn, đêm tối dày đặc hơn',
-      'Quái phát hiện xa hơn 40%',
     ],
   },
 ];

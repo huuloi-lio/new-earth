@@ -4,7 +4,7 @@
  * - Chi phí nguyên liệu tự động tăng theo chế độ khó đã chọn
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Hammer, Trash2, X, ArrowRight, Check } from 'lucide-react';
 import {
   CRAFT_RECIPES,
@@ -22,6 +22,7 @@ interface CraftingModalProps {
   inventory: Record<MaterialId, number>;
   hasDrill: boolean;
   requiredCraftId?: string | null;
+  craftConfirmTick?: number;
   onCraft: (recipe: CraftRecipe) => boolean;
   onClose: () => void;
 }
@@ -31,6 +32,7 @@ export function CraftingModal({
   inventory,
   hasDrill,
   requiredCraftId,
+  craftConfirmTick = 0,
   onCraft,
   onClose,
 }: CraftingModalProps) {
@@ -38,6 +40,8 @@ export function CraftingModal({
   const [selectedMat, setSelectedMat] = useState<MaterialId>('scrap');
   const [grid, setGrid] = useState<(MaterialId | null)[]>(Array(9).fill(null));
   const [activeRecipe, setActiveRecipe] = useState<CraftRecipe | null>(null);
+  const [justCraftedName, setJustCraftedName] = useState<string | null>(null);
+  const lastConfirmRef = useRef(craftConfirmTick);
 
   useEffect(() => {
     if (!requiredCraftId) return;
@@ -74,16 +78,20 @@ export function CraftingModal({
     const target = matchedRecipe || activeRecipe;
     if (!target) return;
     if (onCraft(target)) {
-      if (target.id === requiredCraftId) {
-        onClose();
-        return;
-      }
-      if (target.id === 'mining_drill') {
+      setJustCraftedName(target.name);
+      if (target.id === 'mining_drill' || target.id === requiredCraftId) {
         setGrid(Array(9).fill(null));
         setActiveRecipe(null);
       }
     }
   };
+
+  useEffect(() => {
+    if (craftConfirmTick !== lastConfirmRef.current) {
+      lastConfirmRef.current = craftConfirmTick;
+      handleCraftClick();
+    }
+  });
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -238,7 +246,7 @@ export function CraftingModal({
                         {displayRecipe.id === 'mining_drill' && hasDrill
                           ? 'Đã sở hữu'
                           : canAfford(displayRecipe)
-                            ? 'CHẾ TẠO NGAY'
+                            ? 'CHẾ TẠO'
                             : 'THIẾU VẬT LIỆU'}
                       </button>
                     </>
@@ -289,6 +297,48 @@ export function CraftingModal({
                 })}
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Footer: Sau khi chế tạo xong, bấm nút Hành động để thoát màn hình chế tạo */}
+        <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/75 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="text-xs font-medium text-center sm:text-left">
+            {justCraftedName ? (
+              <span className="text-emerald-300 flex items-center justify-center sm:justify-start gap-1.5">
+                <Check className="w-4 h-4 shrink-0" />
+                <span>Đã chế tạo {justCraftedName}! Bấm HÀNH ĐỘNG (E / Space) để thoát.</span>
+              </span>
+            ) : (
+              <span className="text-slate-400">
+                Chế tạo tại Bàn chế tạo · Bấm HÀNH ĐỘNG (E / Space) để thoát bất cứ lúc nào.
+              </span>
+            )}
+          </div>
+          <div className="w-full sm:w-auto flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleCraftClick}
+              disabled={
+                !displayRecipe ||
+                !canAfford(displayRecipe) ||
+                (displayRecipe.id === 'mining_drill' && hasDrill)
+              }
+              className="flex-1 sm:flex-initial px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-bold text-sm tracking-wide flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Hammer className="w-4 h-4" />
+              <span>CHẾ TẠO</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className={`flex-1 sm:flex-initial px-6 py-2.5 rounded-xl font-bold text-sm tracking-wide cursor-pointer ${
+                justCraftedName
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 animate-target-pulse'
+                  : 'bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-100'
+              }`}
+            >
+              THOÁT (HÀNH ĐỘNG)
+            </button>
           </div>
         </div>
       </div>

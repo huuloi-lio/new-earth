@@ -10,13 +10,14 @@ import type {
   Creature,
   FoodDrop,
   FootstepMark,
+  FuelDrop,
   HarvestNode,
   Particle,
   ResourceNode,
   Structure,
   WorldTree,
 } from './types';
-import { BASE_CENTER_X, BASE_CENTER_Y, WORLD_PROPS, getSurfaceAt } from './worldData';
+import { BASE_CENTER_X, BASE_CENTER_Y, FUEL_META, WORLD_PROPS, getSurfaceAt } from './worldData';
 
 const TILE_SIZE = 48;
 
@@ -1190,6 +1191,132 @@ export function drawFoodDrops(ctx: CanvasRenderingContext2D, drops: FoodDrop[], 
     ctx.beginPath();
     ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+}
+
+/** Vẽ nhiên liệu năng lượng (Than đá, Thùng dầu, Củi khô, Pin) phong cách pixel art */
+export function drawFuelDrops(ctx: CanvasRenderingContext2D, drops: FuelDrop[], time: number): void {
+  for (const f of drops) {
+    if (f.collected) continue;
+    const meta = FUEL_META[f.kind];
+    const bob = Math.sin(time * 3.4 + f.bobPhase) * 2.5;
+    ctx.save();
+    ctx.translate(f.x, f.y + bob);
+
+    // Hào quang nhẹ dễ nhận diện
+    ctx.fillStyle = meta.glow;
+    ctx.beginPath();
+    ctx.arc(0, -2, 18 + Math.sin(time * 4.5 + f.bobPhase) * 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bóng đổ
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.beginPath();
+    ctx.ellipse(0, 11 - bob * 0.4, 12, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (f.kind === 'coal') {
+      // Đống than đá đen kèm tia lửa than hồng
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(-11, 8);
+      ctx.lineTo(-9, -6);
+      ctx.lineTo(-1, -12);
+      ctx.lineTo(10, -5);
+      ctx.lineTo(12, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-6, -7, 7, 6);
+      ctx.fillRect(2, -3, 6, 5);
+      // Điểm than hồng nhấp nháy
+      if (Math.sin(time * 8 + f.bobPhase) > 0.1) {
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(-3, 1, 3, 3);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(4, -5, 2, 2);
+      }
+    } else if (f.kind === 'oil') {
+      // Thùng dầu diesel đỏ cam có sọc cảnh báo vàng
+      ctx.fillStyle = '#9a3412';
+      ctx.fillRect(-9, -12, 18, 22);
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(-7, -10, 14, 18);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-9, -3, 18, 5);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-10, -13, 20, 3);
+      ctx.fillRect(-10, 9, 20, 3);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-2, -11, 4, 2);
+    } else if (f.kind === 'wood') {
+      // Bó củi khô buộc dây
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-12, -1, 24, 8);
+      ctx.fillRect(-10, -8, 20, 8);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(-11, 0, 20, 4);
+      ctx.fillRect(-9, -7, 16, 4);
+      ctx.fillStyle = '#fcd34d';
+      ctx.fillRect(8, -7, 3, 6);
+      ctx.fillRect(9, 0, 3, 6);
+      // Dây buộc
+      ctx.fillStyle = '#d6d3d1';
+      ctx.fillRect(-2, -9, 3, 17);
+    } else {
+      // Pin năng lượng xanh dương phát sáng
+      ctx.fillStyle = '#0369a1';
+      ctx.fillRect(-8, -11, 16, 21);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(-6, -8, 12, 15);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(-4, -14, 8, 3);
+      // Tia sét trắng
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(0, -6, 3, 4);
+      ctx.fillRect(-2, -2, 5, 3);
+      ctx.fillRect(-2, 1, 3, 4);
+    }
+
+    // Nhãn ngắn gọn dưới chân nhiên liệu
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(2,6,23,0.75)';
+    ctx.fillRect(-16, 13 - bob * 0.3, 32, 11);
+    ctx.fillStyle = meta.color;
+    ctx.fillText(meta.shortLabel, 0, 22 - bob * 0.3);
+
+    ctx.restore();
+  }
+}
+
+/** Vẽ chấm sáng nhỏ xuyên bóng tối chỉ vị trí nhiên liệu khi năng lượng thấp hoặc đèn tắt */
+export function drawFuelBeaconsOverlay(
+  ctx: CanvasRenderingContext2D,
+  drops: FuelDrop[],
+  camX: number,
+  camY: number,
+  time: number
+): void {
+  const pulse = 0.6 + Math.sin(time * 6) * 0.35;
+  for (const f of drops) {
+    if (f.collected) continue;
+    const sx = f.x - camX;
+    const sy = f.y - camY;
+    if (sx < -40 || sy < -40 || sx > ctx.canvas.width + 40 || sy > ctx.canvas.height + 40) continue;
+    const meta = FUEL_META[f.kind];
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = meta.color;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 8 + Math.sin(time * 5 + f.bobPhase) * 2.5, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 }

@@ -3,14 +3,13 @@
  * - Chỉ hiển thị 3 chỉ số lớn: Khí quyển %, Ngày, Mảnh di vật
  * - 5 trái tim máu lớn + số thức ăn dự trữ
  * - 1 nhiệm vụ ngắn duy nhất + khoảng cách + 1 nút HÀNH ĐỘNG vàng duy nhất
- * - Điều khiển cảm ứng dễ bấm trên điện thoại
+ * - Kết nối tay cầm không dây riêng trên điện thoại (không hiển thị nút di chuyển đè lên màn hình máy tính)
  */
 
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Flame,
-  Hammer,
   Heart,
   Pause,
   Play,
@@ -28,6 +27,8 @@ import {
   Home,
   Lightbulb,
   LightbulbOff,
+  Smartphone,
+  Zap,
 } from 'lucide-react';
 import { MATERIALS, MATERIAL_LIST, getDifficultyConfig, type CraftRecipe } from '../game/crafting';
 import type { AudioSettings, EndingType, HudSnapshot } from '../game/types';
@@ -38,12 +39,16 @@ import { UnlockedEndingsModal } from './UnlockedEndingsModal';
 interface GameHUDProps {
   hud: HudSnapshot;
   audio: AudioSettings;
+  remoteConnected: boolean;
+  craftingOpen: boolean;
+  craftConfirmTick: number;
+  onCraftingOpenChange: (open: boolean) => void;
   onAction: () => void;
   onEatFood: () => void;
   onUseFlare: () => void;
   onCraft: (recipe: CraftRecipe) => boolean;
   onToggleLights: () => void;
-  onTouchMove: (x: number, y: number) => void;
+  onOpenRemotePairing: () => void;
   onPauseToggle: () => void;
   onRetryCheckpoint: () => void;
   onNewGame: () => void;
@@ -59,12 +64,16 @@ interface GameHUDProps {
 export function GameHUD({
   hud,
   audio,
+  remoteConnected,
+  craftingOpen,
+  craftConfirmTick,
+  onCraftingOpenChange,
   onAction,
   onEatFood,
   onUseFlare,
   onCraft,
   onToggleLights,
-  onTouchMove,
+  onOpenRemotePairing,
   onPauseToggle,
   onRetryCheckpoint,
   onNewGame,
@@ -78,13 +87,10 @@ export function GameHUD({
 }: GameHUDProps) {
   const [showLogs, setShowLogs] = useState(false);
   const [showAudio, setShowAudio] = useState(false);
-  const [showCrafting, setShowCrafting] = useState(false);
   const [showUnlockedEndings, setShowUnlockedEndings] = useState(false);
   const [endingCutsceneDone, setEndingCutsceneDone] = useState(false);
   const lastEndingType = useRef<EndingType | null>(null);
-  const joyOrigin = useRef<{ x: number; y: number } | null>(null);
   const lastCraftTrigger = useRef(0);
-  const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
   const diff = getDifficultyConfig(hud.difficulty);
 
   useEffect(() => {
@@ -100,45 +106,9 @@ export function GameHUD({
   useEffect(() => {
     if (hud.openCraftingTrigger > 0 && hud.openCraftingTrigger !== lastCraftTrigger.current) {
       lastCraftTrigger.current = hud.openCraftingTrigger;
-      setShowCrafting(true);
+      onCraftingOpenChange(true);
     }
-  }, [hud.openCraftingTrigger]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'c' && hud.screen === 'PLAYING') {
-        setShowCrafting((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [hud.screen]);
-
-  const handleJoyStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
-    joyOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-  };
-
-  const handleJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!joyOrigin.current) return;
-    const dx = e.clientX - joyOrigin.current.x;
-    const dy = e.clientY - joyOrigin.current.y;
-    const maxR = 40;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(maxR, dist);
-    const ang = Math.atan2(dy, dx);
-    const kx = Math.cos(ang) * clamped;
-    const ky = Math.sin(ang) * clamped;
-    setJoyKnob({ x: kx, y: ky });
-    onTouchMove(kx / maxR, ky / maxR);
-  };
-
-  const handleJoyEnd = () => {
-    joyOrigin.current = null;
-    setJoyKnob({ x: 0, y: 0 });
-    onTouchMove(0, 0);
-  };
+  }, [hud.openCraftingTrigger, onCraftingOpenChange]);
 
   if (hud.screen === 'ENDING' && hud.endingType) {
     if (!endingCutsceneDone) {
@@ -288,27 +258,29 @@ export function GameHUD({
         />
       )}
 
-      {/* Banner khẩn cấp khi tắt đèn hoặc hỏng đèn ở Giai đoạn 3 */}
-      {(hud.frenzyActive || hud.lampOutageActive) && hud.screen === 'PLAYING' && (
+      {/* Banner khẩn cấp khi hết năng lượng, tắt đèn hoặc hỏng đèn ở Giai đoạn 3 */}
+      {(hud.frenzyActive || hud.lampOutageActive || hud.energy <= 0) && hud.screen === 'PLAYING' && (
         <div className="fixed top-36 sm:top-36 left-1/2 -translate-x-1/2 z-30 max-w-xl w-[calc(100%-24px)] pointer-events-none">
           <div className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-red-950/90 border border-red-500/80 text-red-100 text-xs sm:text-sm font-bold tracking-wide text-center shadow-[0_0_24px_rgba(239,68,68,0.5)]">
             <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 animate-pulse" />
             <span>
-              ĐÈN TẮT / HỎNG · TẤT CẢ TỐI ĐEN · QUÁI VẬT ĐANG NỔI ĐIÊN — HÃY SỬA/BẬT ĐÈN!
+              {hud.energy <= 0
+                ? 'HẾT NĂNG LƯỢNG · ĐÈN TỰ TẮT — HÃY NHẶT THAN, DẦU, CỦI HOẶC PIN!'
+                : 'ĐÈN TẮT / HỎNG · TẤT CẢ TỐI ĐEN · QUÁI VẬT ĐANG NỔI ĐIÊN — HÃY SỬA/BẬT ĐÈN!'}
             </span>
           </div>
         </div>
       )}
 
-      {/* THANH TRÊN: 3 chỉ số lớn + 5 trái tim máu + thức ăn dự trữ */}
-      <div className="fixed top-3 left-3 right-3 z-30 flex items-start justify-between gap-3 pointer-events-none">
-        {/* Bên trái: 5 trái tim máu & thức ăn dự trữ */}
-        <div className="flex flex-col gap-2 pointer-events-auto">
-          <div className="flex items-center gap-1.5 bg-[#0a1019]/82 border border-slate-700/60 px-3 py-2 rounded-xl backdrop-blur-sm">
+      {/* THANH TRÊN: 3 chỉ số lớn + trái tim máu + thức ăn dự trữ */}
+      <div className="fixed top-3 left-3 right-3 z-30 flex items-start justify-between gap-2 sm:gap-3 pointer-events-none">
+        {/* Bên trái: trái tim máu & thức ăn dự trữ */}
+        <div className="flex flex-col gap-1.5 sm:gap-2 pointer-events-auto">
+          <div className="flex items-center gap-1 sm:gap-1.5 bg-[#0a1019]/82 border border-slate-700/60 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl backdrop-blur-sm">
             {Array.from({ length: hud.maxHealth }).map((_, idx) => (
               <Heart
                 key={idx}
-                className={`w-6 h-6 sm:w-7 sm:h-7 transition-transform ${
+                className={`w-4.5 h-4.5 sm:w-7 sm:h-7 transition-transform ${
                   idx < hud.health
                     ? 'fill-red-500 text-red-400 scale-100'
                     : 'fill-slate-800 text-slate-600 scale-90'
@@ -341,13 +313,46 @@ export function GameHUD({
               <Flame className="w-3.5 h-3.5 text-orange-400" />
               <span>{hud.flares} (Q)</span>
             </button>
+
+            <div
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono-data select-none ${
+                hud.energy <= 0
+                  ? 'bg-red-950/92 border-red-500 text-red-200 animate-pulse'
+                  : hud.lowEnergy
+                    ? 'bg-amber-950/88 border-amber-400 text-amber-200 animate-pulse'
+                    : 'bg-[#0a1019]/80 border-sky-500/45 text-sky-200'
+              }`}
+              title="Năng lượng đèn căn cứ — nhặt Than đá, Thùng dầu, Củi khô hoặc Pin để nạp thêm!"
+            >
+              <Zap
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  hud.energy <= 0
+                    ? 'text-red-400'
+                    : hud.lowEnergy
+                      ? 'text-amber-300'
+                      : 'text-sky-400'
+                }`}
+              />
+              <div className="w-12 sm:w-16 h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-200 ${
+                    hud.energy <= 20
+                      ? 'bg-red-500'
+                      : hud.energy <= 50
+                        ? 'bg-amber-400'
+                        : 'bg-sky-400'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, hud.energy))}%` }}
+                />
+              </div>
+              <span className="min-w-[2.2rem] text-right font-semibold">{hud.energy}%</span>
+            </div>
           </div>
 
-          {/* Thanh nguyên liệu nhanh để chế tạo */}
-          <button
-            onClick={() => setShowCrafting(true)}
-            className="self-start flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#0a1019]/78 border border-slate-700/60 hover:border-amber-400/70 text-[11px] font-mono-data text-slate-200 cursor-pointer"
-            title="Mở Bàn chế tạo 3x3 (phím C)"
+          {/* Thanh nguyên liệu hiện có (chỉ đọc — tới Bàn chế tạo để chế tạo) */}
+          <div
+            className="self-start flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#0a1019]/78 border border-slate-700/60 text-[11px] font-mono-data text-slate-200 select-none"
+            title="Nguyên liệu hiện có (Tới Bàn chế tạo để chế tạo)"
           >
             {MATERIAL_LIST.map((m) => (
               <span key={m} className="flex items-center gap-1">
@@ -358,7 +363,7 @@ export function GameHUD({
                 <span>{hud.inventory[m]}</span>
               </span>
             ))}
-          </button>
+          </div>
         </div>
 
         {/* Giữa: 3 chỉ số lớn duy nhất (Khí quyển %, Ngày, Mảnh di vật) */}
@@ -382,8 +387,8 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Bên phải: Nút Đèn, Chế tạo, Nhật kí, Âm thanh, Tạm dừng */}
-        <div className="flex items-center gap-2 pointer-events-auto">
+        {/* Bên phải: Nút Đèn, Nhật kí, Tay cầm ĐT, Âm thanh, Tạm dừng */}
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
           <button
             onClick={onToggleLights}
             className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
@@ -403,14 +408,6 @@ export function GameHUD({
             </span>
           </button>
           <button
-            onClick={() => setShowCrafting(true)}
-            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-500/18 border border-amber-400/60 text-amber-200 hover:bg-amber-500/28 text-xs font-semibold cursor-pointer"
-            title="Mở Bàn chế tạo 3x3 kiểu Minecraft (phím C)"
-          >
-            <Hammer className="w-4 h-4 text-amber-400" />
-            <span className="hidden sm:inline">Chế tạo</span>
-          </button>
-          <button
             onClick={() => {
               setShowLogs(true);
               onMarkLogsRead();
@@ -423,6 +420,20 @@ export function GameHUD({
               <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-500 text-[10px] font-bold text-slate-950 flex items-center justify-center">
                 {hud.unreadLogs}
               </span>
+            )}
+          </button>
+          <button
+            onClick={onOpenRemotePairing}
+            className={`relative p-2.5 rounded-xl border cursor-pointer ${
+              remoteConnected
+                ? 'bg-emerald-950/85 border-emerald-400/70 text-emerald-300'
+                : 'bg-[#0a1019]/82 border-slate-700/60 text-slate-200 hover:bg-slate-800'
+            }`}
+            title="Kết nối tay cầm điều khiển riêng trên điện thoại"
+          >
+            <Smartphone className="w-5 h-5" />
+            {remoteConnected && (
+              <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#0a1019]" />
             )}
           </button>
           <button
@@ -484,7 +495,7 @@ export function GameHUD({
 
       {/* Phụ đề cốt truyện / hướng dẫn */}
       {hud.subtitle && (
-        <div className="fixed bottom-28 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 max-w-2xl w-[calc(100%-32px)]">
+        <div className="fixed bottom-28 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 max-w-2xl w-[calc(100%-32px)] pointer-events-none">
           <div
             className={`px-4 py-2.5 rounded-xl bg-black/82 border text-center backdrop-blur-sm ${
               hud.subtitleTone === 'horror'
@@ -499,7 +510,7 @@ export function GameHUD({
               {hud.tutorialStep >= 0 && (
                 <button
                   onClick={onSkipTutorial}
-                  className="underline text-amber-300 hover:text-amber-200 cursor-pointer"
+                  className="underline text-amber-300 hover:text-amber-200 pointer-events-auto cursor-pointer"
                 >
                   Bỏ qua hướng dẫn
                 </button>
@@ -510,44 +521,29 @@ export function GameHUD({
         </div>
       )}
 
-      {/* KHU VỰC ĐIỀU KHIỂN DƯỚI: Joystick (trái) & 1 NÚT HÀNH ĐỘNG DUY NHẤT (phải) */}
-      <div className="fixed bottom-5 left-5 right-5 z-30 flex items-end justify-between pointer-events-none">
-        {/* Joystick cảm ứng cho điện thoại / kéo chuột */}
-        <div
-          onPointerDown={handleJoyStart}
-          onPointerMove={handleJoyMove}
-          onPointerUp={handleJoyEnd}
-          onPointerCancel={handleJoyEnd}
-          className="pointer-events-auto relative w-24 h-24 rounded-full bg-slate-900/55 border border-slate-500/45 flex items-center justify-center md:opacity-55 hover:opacity-100 transition-opacity touch-none"
+      {/* Nút HÀNH ĐỘNG duy nhất trên màn hình máy tính (đã xóa nút di chuyển đt trong game) */}
+      <div className="fixed bottom-7 right-5 z-30 flex flex-col items-end gap-2 pointer-events-none">
+        <div className="sm:hidden max-w-[200px] text-right bg-[#0a1019]/84 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs text-slate-100">
+          <div className="text-amber-300 text-[10px]">{hud.questDistance}m</div>
+          <div className="font-semibold leading-tight">{hud.questTitle}</div>
+        </div>
+
+        <button
+          onClick={onAction}
+          className={`pointer-events-auto min-w-[160px] sm:min-w-[184px] h-16 sm:h-20 px-6 rounded-2xl font-display text-xl sm:text-2xl font-bold tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            hud.canAct
+              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-target-pulse'
+              : 'bg-slate-800/85 border border-slate-600/60 text-slate-300 hover:bg-slate-700'
+          }`}
         >
-          <div
-            className="w-10 h-10 rounded-full bg-slate-200/70 shadow-lg"
-            style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
-          />
-        </div>
-
-        {/* Mục tiêu gọn trên mobile ngay phía trên nút hành động */}
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
-          <div className="sm:hidden max-w-[200px] text-right bg-[#0a1019]/84 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs text-slate-100">
-            <div className="text-amber-300 text-[10px]">{hud.questDistance}m</div>
-            <div className="font-semibold leading-tight">{hud.questTitle}</div>
-          </div>
-
-          <button
-            onClick={onAction}
-            className={`min-w-[148px] sm:min-w-[180px] h-16 sm:h-20 px-6 rounded-2xl font-display text-xl sm:text-2xl font-bold tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              hud.canAct
-                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-target-pulse'
-                : 'bg-slate-800/85 border border-slate-600/60 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            <Star className={`w-6 h-6 ${hud.canAct ? 'fill-slate-950' : 'text-amber-400'}`} />
-            <span>{hud.canAct ? hud.actionHint : 'HÀNH ĐỘNG'}</span>
-          </button>
-          <span className="hidden md:block text-[11px] text-slate-400 font-mono-data">
-            WASD di chuyển · Phím E / Space để hành động
-          </span>
-        </div>
+          <Star className={`w-6 h-6 ${hud.canAct ? 'fill-slate-950' : 'text-amber-400'}`} />
+          <span>{hud.canAct ? hud.actionHint : 'HÀNH ĐỘNG'}</span>
+        </button>
+        <span className="hidden md:block text-[11px] text-slate-400 font-mono-data">
+          {remoteConnected
+            ? 'Đã kết nối Tay cầm ĐT · WASD / E / Q / L vẫn dùng song song'
+            : 'WASD di chuyển · Phím E / Space hành động (chế tạo tại bàn) · Q pháo sáng · L đèn'}
+        </span>
       </div>
 
       {/* Bảng chỉnh âm thanh nhanh */}
@@ -691,7 +687,19 @@ export function GameHUD({
             <p className="mt-2 text-xs text-slate-400 font-mono-data">
               Ngày {hud.day}/10 · Khí quyển {hud.atmosphere}% · Tiến trình đã tự lưu
             </p>
-            <div className="mt-6 flex flex-col gap-3">
+            <div className="mt-5 flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={onOpenRemotePairing}
+                className={`w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer ${
+                  remoteConnected
+                    ? 'bg-emerald-950/75 border-emerald-500/60 text-emerald-200'
+                    : 'bg-slate-800/85 hover:bg-slate-700 border-slate-600/70 text-slate-200'
+                }`}
+              >
+                <Smartphone className="w-4 h-4 text-amber-400" />
+                <span>{remoteConnected ? 'Tay cầm ĐT: Đang kết nối' : 'Kết nối Tay cầm ĐT'}</span>
+              </button>
               <button
                 onClick={onPauseToggle}
                 className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
@@ -708,15 +716,16 @@ export function GameHUD({
           </div>
         </div>
       )}
-      {/* Bàn Chế Tạo 3x3 kiểu Minecraft */}
-      {showCrafting && (
+      {/* Bàn Chế Tạo 3x3 kiểu Minecraft (chỉ mở tại Bàn chế tạo) */}
+      {craftingOpen && (
         <CraftingModal
           difficulty={hud.difficulty}
           inventory={hud.inventory}
           hasDrill={hud.hasDrill}
           requiredCraftId={hud.requiredCraftId}
+          craftConfirmTick={craftConfirmTick}
           onCraft={onCraft}
-          onClose={() => setShowCrafting(false)}
+          onClose={() => onCraftingOpenChange(false)}
         />
       )}
     </>

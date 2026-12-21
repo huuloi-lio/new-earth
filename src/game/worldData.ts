@@ -7,6 +7,8 @@ import type {
   Collectible,
   Creature,
   FoodDrop,
+  FuelDrop,
+  FuelKind,
   HarvestNode,
   ResourceNode,
   Structure,
@@ -463,8 +465,8 @@ export function createInitialTrees(): WorldTree[] {
   return trees;
 }
 
-export function createInitialCreatures(): Creature[] {
-  return [
+export function createInitialCreatures(extraCount = 0): Creature[] {
+  const base: Creature[] = [
     {
       id: 'cr_stalker_1',
       type: 'stalker',
@@ -626,6 +628,53 @@ export function createInitialCreatures(): Creature[] {
       alpha: 0,
     },
   ];
+
+  // Quái vật tăng thêm theo chế độ (Thường +2, Khó +5, Ác mộng +9)
+  const extraPool: Array<{
+    type: Creature['type'];
+    name: string;
+    x: number;
+    y: number;
+    speed: number;
+    detectRadius: number;
+  }> = [
+    { type: 'stalker', name: 'Kẻ Rình Rập', x: 1460, y: 980, speed: 138, detectRadius: 285 },
+    { type: 'crawler', name: 'Sinh Vật Bò Nhiều Mắt', x: 2240, y: 1160, speed: 154, detectRadius: 270 },
+    { type: 'impostor', name: 'Kẻ Giả Dạng Phi Hành Gia', x: 2090, y: 1810, speed: 128, detectRadius: 300 },
+    { type: 'stalker', name: 'Kẻ Rình Rập', x: 1180, y: 1710, speed: 144, detectRadius: 290 },
+    { type: 'observer', name: 'Kẻ Quan Sát', x: 2450, y: 1460, speed: 122, detectRadius: 335 },
+    { type: 'crawler', name: 'Sinh Vật Bò Nhiều Mắt', x: 1090, y: 1080, speed: 156, detectRadius: 275 },
+    { type: 'stalker', name: 'Kẻ Rình Rập', x: 1960, y: 830, speed: 146, detectRadius: 295 },
+    { type: 'behemoth', name: 'Quái Khổng Lồ', x: 2720, y: 1790, speed: 108, detectRadius: 315 },
+    { type: 'impostor', name: 'Kẻ Giả Dạng Phi Hành Gia', x: 1410, y: 2060, speed: 132, detectRadius: 310 },
+  ];
+
+  const count = Math.max(0, Math.min(extraPool.length, extraCount));
+  for (let i = 0; i < count; i++) {
+    const spec = extraPool[i];
+    base.push({
+      id: `cr_extra_${i + 1}`,
+      type: spec.type,
+      name: spec.name,
+      x: spec.x,
+      y: spec.y,
+      homeX: spec.x,
+      homeY: spec.y,
+      vx: 0,
+      vy: 0,
+      dir: (i * 1.1) % (Math.PI * 2),
+      speed: spec.speed,
+      detectRadius: spec.detectRadius,
+      state: 'dormant',
+      stateTimer: 0,
+      animPhase: i * 0.85,
+      litAmount: 0,
+      harmless: false,
+      alpha: 0,
+    });
+  }
+
+  return base;
 }
 
 /** Danh sách đá trang trí & tàn tích tĩnh tạo chiều sâu môi trường */
@@ -674,50 +723,45 @@ export const WORLD_PROPS: WorldProp[] = [
 ];
 
 /** Các mỏ nguyên liệu khai thác rải khắp bản đồ cho chế tạo kiểu Minecraft */
-export function createInitialResourceNodes(): ResourceNode[] {
+export function createInitialResourceNodes(maxNodes = 31): ResourceNode[] {
   const specs: Array<[ResourceNode['material'], number, number, number]> = [
-    // Quanh căn cứ (dễ tìm ngay từ ngày đầu)
-    ['scrap', 1710, 1485, 3],
-    ['scrap', 1885, 1495, 3],
+    // Nhóm ưu tiên (14 mỏ cốt lõi trải khắp cả 4 loại — vẫn giữ đủ nguyên liệu ở Ác mộng!)
     ['scrap', 1535, 1340, 3],
     ['ice', 1690, 1210, 3],
-    ['ice', 1895, 1185, 3],
     ['biomass', 2080, 1315, 3],
-    ['biomass', 2085, 1510, 3],
     ['crystal', 1610, 1525, 2],
-    ['crystal', 1945, 1560, 2],
-    // Hồ Băng
+    ['scrap', 1245, 1485, 3],
     ['ice', 1175, 970, 4],
+    ['biomass', 2360, 960, 4],
+    ['crystal', 1060, 2120, 5],
+    ['scrap', 2740, 1520, 5],
+    ['ice', 1760, 520, 4],
+    ['biomass', 2600, 1020, 4],
+    ['crystal', 2580, 2180, 4],
+    ['scrap', 980, 1500, 4],
+    ['crystal', 1745, 2360, 4],
+    // Nhóm bổ sung cho Khó / Thường / Dễ
+    ['scrap', 1710, 1485, 3],
+    ['scrap', 1885, 1495, 3],
+    ['ice', 1895, 1185, 3],
+    ['biomass', 2085, 1510, 3],
+    ['crystal', 1945, 1560, 2],
     ['ice', 1050, 860, 4],
     ['crystal', 1245, 845, 3],
-    // Rừng Non
-    ['biomass', 2360, 960, 4],
     ['biomass', 2495, 895, 4],
-    ['biomass', 2600, 1020, 4],
     ['scrap', 2300, 1105, 3],
-    // Thung lũng sương mù
-    ['scrap', 980, 1500, 4],
     ['ice', 860, 1440, 3],
     ['crystal', 1040, 1680, 3],
-    // Miệng hố thiên thạch
-    ['crystal', 1060, 2120, 5],
     ['crystal', 1165, 2210, 4],
     ['scrap', 1015, 2070, 4],
-    // Hang động băng
-    ['ice', 1760, 520, 4],
     ['crystal', 1875, 490, 4],
-    // Tàn tích thành phố cũ
-    ['scrap', 2740, 1520, 5],
     ['scrap', 2890, 1610, 5],
     ['crystal', 2820, 1440, 3],
-    // Đài quan sát & lõi
-    ['crystal', 2580, 2180, 4],
-    ['scrap', 2720, 2140, 4],
-    ['crystal', 1745, 2360, 4],
     ['biomass', 1900, 2350, 3],
   ];
 
-  return specs.map(([material, x, y, maxAmount], idx) => ({
+  const count = Math.max(8, Math.min(specs.length, maxNodes));
+  return specs.slice(0, count).map(([material, x, y, maxAmount], idx) => ({
     id: `res_${idx}`,
     material,
     x,
@@ -743,5 +787,56 @@ export function createInitialFoodDrops(count: number): FoodDrop[] {
     collected: false,
     respawnTimer: 0,
     bobPhase: idx * 0.7,
+  }));
+}
+
+/** Thông tin nhiên liệu thực tế dùng để duy trì điện & đèn căn cứ */
+export const FUEL_META: Record<
+  FuelKind,
+  { name: string; shortLabel: string; energy: number; color: string; glow: string }
+> = {
+  coal: { name: 'Than đá', shortLabel: 'THAN', energy: 22, color: '#94a3b8', glow: 'rgba(148,163,184,0.34)' },
+  oil: { name: 'Thùng dầu', shortLabel: 'DẦU', energy: 34, color: '#f97316', glow: 'rgba(249,115,22,0.36)' },
+  wood: { name: 'Củi khô', shortLabel: 'CỦI', energy: 18, color: '#d97706', glow: 'rgba(217,119,6,0.32)' },
+  battery: { name: 'Pin năng lượng', shortLabel: 'PIN', energy: 28, color: '#38bdf8', glow: 'rgba(56,189,248,0.38)' },
+};
+
+/** Các điểm nhặt Than, Dầu, Củi, Pin rải quanh căn cứ và các khu vực (ít hơn ở chế độ khó) */
+export function createInitialFuelDrops(maxNodes = 18): FuelDrop[] {
+  const specs: Array<[FuelKind, number, number]> = [
+    // 7 điểm xa hơn / phân tán cho Ác mộng (vẫn đủ tìm nhưng khó và nguy hiểm hơn!)
+    ['coal', 1425, 1315],
+    ['oil', 2215, 1265],
+    ['wood', 2390, 915],
+    ['battery', 1275, 1020],
+    ['coal', 1110, 1645],
+    ['oil', 2745, 1485],
+    ['battery', 1895, 2295],
+    // Bổ sung cho Khó (10 điểm)
+    ['wood', 1625, 1335],
+    ['coal', 1765, 1615],
+    ['oil', 940, 1485],
+    // Bổ sung cho Thường (14 điểm)
+    ['oil', 1835, 1235],
+    ['battery', 2520, 1045],
+    ['coal', 1785, 560],
+    ['battery', 2610, 2140],
+    // Bổ sung gần căn cứ nhất cho Dễ (18 điểm)
+    ['coal', 1730, 1450],
+    ['oil', 1885, 1345],
+    ['battery', 1945, 1505],
+    ['battery', 1055, 2085],
+  ];
+
+  const count = Math.max(4, Math.min(specs.length, maxNodes));
+  return specs.slice(0, count).map(([kind, x, y], idx) => ({
+    id: `fuel_drop_${idx}`,
+    kind,
+    x,
+    y,
+    amount: FUEL_META[kind].energy,
+    collected: false,
+    respawnTimer: 0,
+    bobPhase: idx * 0.9,
   }));
 }

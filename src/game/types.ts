@@ -204,6 +204,7 @@ export interface QuestDef {
     | 'choice_terra'
     | 'ending_ship'
     | 'ending_core'
+    | 'ending_branch'
     | 'craft';
   structureId?: StructureId;
   collectibleId?: string;
@@ -257,6 +258,19 @@ export interface FoodDrop {
   bobPhase: number;
 }
 
+export type FuelKind = 'coal' | 'oil' | 'wood' | 'battery';
+
+export interface FuelDrop {
+  id: string;
+  kind: FuelKind;
+  x: number;
+  y: number;
+  amount: number; // % năng lượng hồi khi nhặt
+  collected: boolean;
+  respawnTimer: number;
+  bobPhase: number;
+}
+
 export interface SaveData {
   difficulty?: DifficultyId;
   day: number;
@@ -266,6 +280,7 @@ export interface SaveData {
   relics: number;
   health: number;
   foodReserve: number;
+  energy?: number;
   inventory?: Record<MaterialId, number>;
   hasDrill?: boolean;
   flares?: number;
@@ -278,6 +293,8 @@ export interface SaveData {
   hasSeenHurtHint: boolean;
   sideQuestsDone: string[];
   jumpscares?: number;
+  endingBranch?: 'GOOD' | 'CHOICE' | 'SECRET' | null;
+  branchQuestIndex?: number;
   timestamp: number;
 }
 
@@ -295,6 +312,8 @@ export interface HudSnapshot {
   maxHealth: number;
   foodReserve: number;
   maxFoodReserve: number;
+  energy: number;
+  lowEnergy: boolean;
   inventory: Record<MaterialId, number>;
   flares: number;
   hasDrill: boolean;
@@ -306,7 +325,7 @@ export interface HudSnapshot {
   totalQuests: number;
   canAct: boolean;
   actionHint: string;
-  actionType: 'quest' | 'food' | 'eat' | 'resource' | 'none';
+  actionType: 'quest' | 'food' | 'eat' | 'resource' | 'fuel' | 'none';
   subtitle: string | null;
   subtitleSpeaker: string | null;
   subtitleTone: 'normal' | 'warning' | 'horror' | 'science';
