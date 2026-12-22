@@ -483,6 +483,7 @@ export default function App() {
           onToggleMute={toggleMute}
           onReturnMenu={() => engineRef.current?.returnToMenu()}
           onWatchEnding={(type) => engineRef.current?.playUnlockedEnding(type)}
+          onCloseHiddenNote={() => engineRef.current?.closeHiddenNote()}
         />
       )}
 

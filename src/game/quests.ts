@@ -971,41 +971,64 @@ export interface HiddenQuestStep {
   actionLabel: string;
   x: number;
   y: number;
+  unlockDay: number;
   narration: string;
   speaker: string;
 }
 
-/** Chuỗi 3 nhiệm vụ ẩn rải ngoài tuyến nhiệm vụ chính — hoàn thành mở khóa KẾT ẨN */
+/** Tờ giấy gợi ý bí ẩn đặt tại căn cứ — chỉ xuất hiện Ngày 1–3, biến mất từ Ngày 4 */
+export const HIDDEN_NOTE_POS = { x: 1892, y: 1488 };
+
+export const HIDDEN_NOTE_TITLE = 'Mảnh giấy cũ gấp góc';
+
+export const HIDDEN_NOTE_LINES = [
+  'Nét chữ mờ nhòe của một người đến trước:',
+  '“Nếu chỉ đi theo mũi tên vàng, bạn sẽ thấy cái kết quen thuộc.”',
+  '“Ba mảnh hắc ám chỉ lần lượt hiện ra khi thời gian trôi qua.”',
+  '“Và ở nơi tuyệt đối không có quái vật… có một sinh vật nhỏ đang chờ.”',
+];
+
+/** Khu vực trú ẩn yên tĩnh của con rồng nhỏ — tuyệt đối KHÔNG có quái vật */
+export const DRAGON_NEST = {
+  x: 3290,
+  y: 420,
+  safeRadius: 460,
+};
+
+/** 3 mảnh hắc ám xuất hiện dần theo ngày (Ngày 3, 6, 9) — không có chỉ dẫn vị trí */
 export const HIDDEN_QUEST_STEPS: HiddenQuestStep[] = [
   {
     id: 'hq_1_crater',
-    title: 'Đài đá tím ở rìa Hố Thiên Thạch',
-    hint: 'Tín hiệu tím 1/3 · Lần theo xung năng lượng phía Bắc đến Hang Động Băng.',
-    actionLabel: 'CHẠM ĐÀI TÍM',
+    title: 'Mảnh hắc ám I',
+    hint: 'Mảnh hắc ám: 1/3',
+    actionLabel: 'NHẶT MẢNH HẮC ÁM',
     x: 965,
     y: 2245,
-    speaker: 'TÍN HIỆU VÔ DANH',
-    narration: 'Bạn vô tình kích hoạt một trụ đá tím nằm khuất! Nó phát xung vang thẳng về phía Hang Động Băng...',
+    unlockDay: 3,
+    speaker: 'MẢNH HẮC ÁM',
+    narration: 'Một nguồn năng lượng bùng nổ! Bạn đã thu được một mảnh hắc ám.',
   },
   {
     id: 'hq_2_cave',
-    title: 'Trụ cộng hưởng ẩn ở Hang Động Băng',
-    hint: 'Tín hiệu tím 2/3 · Mảnh khóa đã cộng hưởng! Tìm Khe Nứt cuối cùng ở rìa Tàn Tích.',
-    actionLabel: 'CỘNG HƯỞNG II',
+    title: 'Mảnh hắc ám II',
+    hint: 'Mảnh hắc ám: 2/3',
+    actionLabel: 'NHẶT MẢNH HẮC ÁM',
     x: 1955,
     y: 430,
-    speaker: 'TÍN HIỆU VÔ DANH',
-    narration: 'Băng nứt ra, để lộ tọa độ bị xóa khỏi mọi máy tính! Cánh cổng cuối đang thức tỉnh tại rìa Tàn Tích Thành Phố Cũ.',
+    unlockDay: 6,
+    speaker: 'MẢNH HẮC ÁM',
+    narration: 'Ánh sáng tím xé toạc không khí! Bạn đã thu được thêm một mảnh hắc ám.',
   },
   {
     id: 'hq_3_ruins',
-    title: 'Cổng Khe Nứt Không Gian ở rìa Tàn Tích',
-    hint: 'Tín hiệu tím 3/3 · Cánh cổng đã mở hoàn toàn.',
-    actionLabel: 'MỞ KHE NỨT',
+    title: 'Mảnh hắc ám III',
+    hint: 'Mảnh hắc ám: 3/3',
+    actionLabel: 'NHẶT MẢNH HẮC ÁM',
     x: 2940,
     y: 1715,
-    speaker: 'KHE NỨT KHÔNG GIAN',
-    narration: 'Tầng không gian rách toạc — một Trái Đất thứ hai đang gọi tên bạn...',
+    unlockDay: 9,
+    speaker: 'MẢNH HẮC ÁM',
+    narration: 'Năng lượng bùng phát dữ dội! Bạn đã giữ đủ cả 3 mảnh hắc ám.',
   },
 ];
 

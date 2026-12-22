@@ -1415,3 +1415,197 @@ export function drawHiddenBeacon(
   ctx.restore();
 }
 
+/** Vẽ tờ giấy gợi ý cũ tại căn cứ trong 2 ngày đầu (nhấn vào hoặc ấn Hành động để đọc) */
+export function drawClueNote(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number,
+  highlighted: boolean
+): void {
+  const bob = Math.sin(time * 3.1) * 1.8;
+  const pulse = 0.55 + Math.sin(time * 4.2) * 0.35;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Vầng sáng mềm dưới tờ giấy để dễ nhận ra tại căn cứ
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, highlighted ? 34 : 26);
+  glow.addColorStop(0, `rgba(253, 230, 138, ${0.42 * pulse})`);
+  glow.addColorStop(1, 'rgba(253, 230, 138, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, highlighted ? 34 : 26, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bóng đổ nhỏ
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath();
+  ctx.ellipse(0, 8, 12, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Thân tờ giấy gấp góc pixel-art
+  ctx.translate(0, bob);
+  ctx.rotate(-0.14);
+  ctx.fillStyle = '#fef3c7';
+  ctx.fillRect(-10, -12, 20, 24);
+  ctx.fillStyle = '#fde68a';
+  ctx.fillRect(4, -12, 6, 6);
+  ctx.fillStyle = '#d97706';
+  ctx.fillRect(4, -6, 6, 1);
+  ctx.fillRect(3, -12, 1, 7);
+  // Nét chữ mực cũ
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(-7, -7, 9, 2);
+  ctx.fillRect(-7, -2, 13, 2);
+  ctx.fillRect(-7, 3, 11, 2);
+  ctx.fillRect(-7, 8, 7, 2);
+
+  // Dấu chấm nhỏ báo hiệu có thể bấm xem
+  ctx.rotate(0.14);
+  ctx.fillStyle = highlighted ? '#f0abfc' : '#fbbf24';
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  ctx.arc(0, -19 - Math.abs(Math.sin(time * 3.5)) * 3, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/** Vẽ con rồng nhỏ hiền lành nằm nghỉ trong vùng yên tĩnh không có quái vật */
+export function drawBabyDragon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number,
+  shardsReady: boolean
+): void {
+  const breathe = Math.sin(time * 2.4) * 2.2;
+  const wingFlap = Math.sin(time * (shardsReady ? 5.2 : 2.8)) * (shardsReady ? 6 : 3);
+  const tailWag = Math.sin(time * 3.1) * 5;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Vòng cỏ & đá rêu yên bình nơi không có quái vật
+  const nestGlow = ctx.createRadialGradient(0, 0, 8, 0, 0, 120);
+  nestGlow.addColorStop(0, shardsReady ? 'rgba(232,121,249,0.28)' : 'rgba(125,211,252,0.18)');
+  nestGlow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = nestGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 120, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(20, 83, 45, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(0, 10, 62, 34, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(0, 8, 42, 22, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bóng đổ dưới chân rồng
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.beginPath();
+  ctx.ellipse(0, 14, 24, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Đuôi vẩy chậm phía sau
+  ctx.fillStyle = '#6d28d9';
+  ctx.beginPath();
+  ctx.moveTo(14, 4);
+  ctx.quadraticCurveTo(32, 8 + tailWag, 40, -4 + tailWag);
+  ctx.quadraticCurveTo(30, -2 + tailWag * 0.6, 16, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#e879f9';
+  ctx.fillRect(37, -7 + tailWag, 5, 5);
+
+  // Đôi cánh nhỏ phía sau
+  ctx.fillStyle = '#a855f7';
+  ctx.beginPath();
+  ctx.moveTo(-6, -10 + breathe);
+  ctx.lineTo(-26, -24 + wingFlap + breathe);
+  ctx.lineTo(-20, -6 + breathe);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(6, -10 + breathe);
+  ctx.lineTo(26, -24 - wingFlap + breathe);
+  ctx.lineTo(20, -6 + breathe);
+  ctx.closePath();
+  ctx.fill();
+
+  // Thân rồng nhỏ bầu bĩnh
+  ctx.fillStyle = '#4c1d95';
+  ctx.beginPath();
+  ctx.ellipse(0, 0 + breathe, 18, 13, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Bụng sáng màu ngọc
+  ctx.fillStyle = '#f0abfc';
+  ctx.beginPath();
+  ctx.ellipse(-2, 4 + breathe, 10, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Chân nhỏ
+  ctx.fillStyle = '#3b0764';
+  ctx.fillRect(-13, 9, 7, 7);
+  ctx.fillRect(4, 9, 7, 7);
+
+  // Đầu rồng nhỏ dễ thương
+  ctx.fillStyle = '#5b21b6';
+  ctx.beginPath();
+  ctx.ellipse(-10, -16 + breathe, 14, 11, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  // Mõm
+  ctx.fillStyle = '#6d28d9';
+  ctx.beginPath();
+  ctx.ellipse(-22, -13 + breathe, 7, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Sừng bé xíu
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.moveTo(-8, -24 + breathe);
+  ctx.lineTo(-4, -33 + breathe);
+  ctx.lineTo(-1, -24 + breathe);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-16, -24 + breathe);
+  ctx.lineTo(-14, -31 + breathe);
+  ctx.lineTo(-11, -24 + breathe);
+  ctx.closePath();
+  ctx.fill();
+
+  // Mắt long lanh sáng dịu
+  ctx.fillStyle = shardsReady ? '#f5d0fe' : '#e0f2fe';
+  ctx.beginPath();
+  ctx.arc(-15, -18 + breathe, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1e1b4b';
+  ctx.beginPath();
+  ctx.arc(-16, -18 + breathe, 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-17.5, -20.5 + breathe, 1.8, 1.8);
+
+  // Nếu người chơi đã có đủ 3 mảnh tím -> hiện 3 chấm tím nhỏ xoay quanh báo hiệu cho ăn!
+  if (shardsReady) {
+    for (let i = 0; i < 3; i++) {
+      const a = time * 2.5 + i * ((Math.PI * 2) / 3);
+      ctx.fillStyle = '#f0abfc';
+      ctx.shadowColor = '#e879f9';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 30, -14 + Math.sin(a) * 14, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  ctx.restore();
+}
+
+

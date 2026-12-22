@@ -14,9 +14,20 @@ import {
   type CraftRecipe,
 } from './crafting';
 import { drawJumpscare } from './jumpscare';
-import { CHOICE_QUESTS, HIDDEN_QUEST_STEPS, QUESTS, SECRET_QUESTS, STORY_LOGS, TUTORIAL_STEPS } from './quests';
+import {
+  CHOICE_QUESTS,
+  DRAGON_NEST,
+  HIDDEN_NOTE_POS,
+  HIDDEN_QUEST_STEPS,
+  QUESTS,
+  SECRET_QUESTS,
+  STORY_LOGS,
+  TUTORIAL_STEPS,
+} from './quests';
 import { sound } from './sound';
 import {
+  drawBabyDragon,
+  drawClueNote,
   drawCollectibles,
   drawColonyShipLanding,
   drawCompassArrow,
@@ -175,6 +186,16 @@ export class GameEngine {
   private endingBranch: 'GOOD' | 'CHOICE' | 'SECRET' | null = null;
   private branchQuestIndex = 0;
   private hiddenQuestStep = 0;
+  private collectedHiddenShardIds = new Set<string>();
+  private shardShockwaves: Array<{
+    x: number;
+    y: number;
+    age: number;
+    maxAge: number;
+    maxR: number;
+    color: string;
+  }> = [];
+  private hiddenNoteOpen = false;
   private nightmareAmbushTimer = 9;
 
   // Hướng dẫn & phụ đề
@@ -222,6 +243,7 @@ export class GameEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.canvas.addEventListener('pointerdown', this.handleCanvasPointerDown);
   }
 
   private loadUnlockedEndings(): void {
@@ -262,6 +284,7 @@ export class GameEngine {
     sound.stopSpeech();
     this.endingType = null;
     this.choiceModal = null;
+    this.hiddenNoteOpen = false;
     this.screen = 'TITLE';
     this.emitHud();
   }
@@ -287,7 +310,33 @@ export class GameEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.canvas.removeEventListener('pointerdown', this.handleCanvasPointerDown);
     sound.stopSpeech();
+  }
+
+  private handleCanvasPointerDown = (e: PointerEvent): void => {
+    if (this.screen !== 'PLAYING' || this.choiceModal || this.craftingModalOpen || this.hiddenNoteOpen) return;
+    if (this.day >= 4) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const worldX = e.clientX - rect.left + this.camX;
+    const worldY = e.clientY - rect.top + this.camY;
+    if (Math.hypot(worldX - HIDDEN_NOTE_POS.x, worldY - HIDDEN_NOTE_POS.y) <= 44) {
+      this.openHiddenNote();
+    }
+  };
+
+  public openHiddenNote(): void {
+    this.hiddenNoteOpen = true;
+    this.keys.clear();
+    this.touchVec = { x: 0, y: 0 };
+    sound.playAutoPickup();
+    this.emitHud();
+  }
+
+  public closeHiddenNote(): void {
+    if (!this.hiddenNoteOpen) return;
+    this.hiddenNoteOpen = false;
+    this.emitHud();
   }
 
   private handleWindowBlur = (): void => {
@@ -321,6 +370,13 @@ export class GameEngine {
     this.keys.add(k);
 
     if (this.craftingModalOpen) return;
+
+    if (this.hiddenNoteOpen) {
+      if (k === 'escape' || k === 'e' || k === ' ' || k === 'enter') {
+        this.closeHiddenNote();
+      }
+      return;
+    }
 
     if (this.screen === 'PLAYING' && !this.choiceModal) {
       if (k === ' ' || k === 'e' || k === 'enter') {
@@ -458,6 +514,9 @@ export class GameEngine {
     this.endingBranch = null;
     this.branchQuestIndex = 0;
     this.hiddenQuestStep = 0;
+    this.collectedHiddenShardIds.clear();
+    this.shardShockwaves = [];
+    this.hiddenNoteOpen = false;
     this.nightmareAmbushTimer = 9;
     this.collectedLogIds.clear();
     this.unreadLogs = 0;
@@ -532,7 +591,8 @@ export class GameEngine {
         jumpscares: this.jumpscareCount,
         endingBranch: this.endingBranch,
         branchQuestIndex: this.branchQuestIndex,
-        hiddenQuestStep: this.hiddenQuestStep,
+        hiddenQuestStep: this.collectedHiddenShardIds.size,
+        collectedHiddenShardIds: Array.from(this.collectedHiddenShardIds),
         timestamp: Date.now(),
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -567,7 +627,18 @@ export class GameEngine {
       this.jumpscareCount = data.jumpscares || 0;
       this.endingBranch = data.endingBranch ?? null;
       this.branchQuestIndex = data.branchQuestIndex ?? 0;
-      this.hiddenQuestStep = clamp(data.hiddenQuestStep ?? 0, 0, HIDDEN_QUEST_STEPS.length);
+      this.collectedHiddenShardIds.clear();
+      if (Array.isArray(data.collectedHiddenShardIds)) {
+        for (const id of data.collectedHiddenShardIds) {
+          this.collectedHiddenShardIds.add(id);
+        }
+      } else {
+        const legacyCount = clamp(data.hiddenQuestStep ?? 0, 0, HIDDEN_QUEST_STEPS.length);
+        for (let i = 0; i < legacyCount; i++) {
+          this.collectedHiddenShardIds.add(HIDDEN_QUEST_STEPS[i].id);
+        }
+      }
+      this.hiddenQuestStep = this.collectedHiddenShardIds.size;
       this.collectedLogIds = new Set(data.collectedLogIds || []);
 
       const colSet = new Set(data.collectedIds || []);
@@ -756,6 +827,10 @@ export class GameEngine {
 
   /** Nút HÀNH ĐỘNG duy nhất — tự làm mọi việc phù hợp theo ngữ cảnh */
   public performAction(): void {
+    if (this.hiddenNoteOpen) {
+      this.closeHiddenNote();
+      return;
+    }
     if (this.screen !== 'PLAYING' || this.choiceModal) return;
     sound.unlock();
 
@@ -830,29 +905,81 @@ export class GameEngine {
       return;
     }
 
-    // 2d. Kích hoạt đài đá tím bí ẩn của chuỗi nhiệm vụ ẩn (mở khóa KẾT ẨN)
-    if (this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length) {
-      const hStep = HIDDEN_QUEST_STEPS[this.hiddenQuestStep];
-      if (Math.hypot(this.playerX - hStep.x, this.playerY - hStep.y) < 88) {
-        this.spawnBurst(hStep.x, hStep.y - 16, '#e879f9', 26, 'seal');
-        this.shakeTimer = 0.5;
-        this.shakeIntensity = 6;
+    // 2d. Tờ giấy gợi ý ở căn cứ (chỉ xuất hiện Ngày 1–3, biến mất từ Ngày 4)
+    if (this.day <= 3 && Math.hypot(this.playerX - HIDDEN_NOTE_POS.x, this.playerY - HIDDEN_NOTE_POS.y) < 76) {
+      this.openHiddenNote();
+      return;
+    }
+
+    // 2e. Thu thập mảnh hắc ám đã mở khóa theo ngày (Ngày 3, 6, 9) — bùng nổ mạnh khi nhặt!
+    const shard = HIDDEN_QUEST_STEPS.find(
+      (s) =>
+        this.day >= s.unlockDay &&
+        !this.collectedHiddenShardIds.has(s.id) &&
+        Math.hypot(this.playerX - s.x, this.playerY - s.y) < 88
+    );
+    if (shard) {
+      this.collectedHiddenShardIds.add(shard.id);
+      this.hiddenQuestStep = this.collectedHiddenShardIds.size;
+
+      // Hiệu ứng bùng nổ lớn khi nhặt 1 mảnh hắc ám
+      this.spawnBurst(shard.x, shard.y - 16, '#f0abfc', 36, 'seal');
+      this.spawnBurst(shard.x, shard.y - 16, '#a855f7', 30, 'spark');
+      this.spawnBurst(shard.x, shard.y - 16, '#38bdf8', 20, 'spark');
+      this.spawnBurst(shard.x, shard.y - 16, '#ffffff', 16, 'build');
+      this.shardShockwaves.push(
+        { x: shard.x, y: shard.y - 12, age: 0, maxAge: 0.95, maxR: 260, color: '#f0abfc' },
+        { x: shard.x, y: shard.y - 12, age: -0.14, maxAge: 1.05, maxR: 340, color: '#a855f7' },
+        { x: shard.x, y: shard.y - 12, age: -0.26, maxAge: 1.1, maxR: 180, color: '#ffffff' }
+      );
+      this.scareFlash = 0.92;
+      this.glitchTimer = 0.52;
+      this.shakeTimer = 0.78;
+      this.shakeIntensity = 13;
+      sound.playFlareBoom();
+      sound.playCinematicBoom(1.2);
+      sound.playSealActivate();
+
+      this.saveProgress();
+      this.showBanner(
+        this.hiddenQuestStep >= HIDDEN_QUEST_STEPS.length
+          ? 'MẢNH HẮC ÁM 3/3!'
+          : `MẢNH HẮC ÁM ${this.hiddenQuestStep}/${HIDDEN_QUEST_STEPS.length}`
+      );
+      this.showSubtitle(
+        this.hiddenQuestStep >= HIDDEN_QUEST_STEPS.length
+          ? 'Năng lượng bùng phát dữ dội! Bạn đã thu đủ cả 3 mảnh hắc ám.'
+          : shard.narration,
+        shard.speaker,
+        'science',
+        5.4
+      );
+      this.emitHud();
+      return;
+    }
+
+    // 2f. Con rồng nhỏ ở vùng yên tĩnh không bóng quái vật — ăn đủ 3 mảnh hắc ám để mở KẾT ẨN
+    if (Math.hypot(this.playerX - DRAGON_NEST.x, this.playerY - DRAGON_NEST.y) < 98) {
+      if (this.hiddenQuestStep >= HIDDEN_QUEST_STEPS.length) {
+        this.spawnBurst(DRAGON_NEST.x, DRAGON_NEST.y - 14, '#f0abfc', 42, 'seal');
+        this.endingType = 'HIDDEN';
+        this.unlockEnding('HIDDEN');
+        this.isNight = false;
+        this.screen = 'ENDING';
         sound.playSealActivate();
-        this.hiddenQuestStep += 1;
-        this.saveProgress();
-        if (this.hiddenQuestStep >= HIDDEN_QUEST_STEPS.length) {
-          this.endingType = 'HIDDEN';
-          this.unlockEnding('HIDDEN');
-          this.isNight = false;
-          this.screen = 'ENDING';
-          this.emitHud();
-          return;
-        }
-        this.showBanner(`TÍN HIỆU ẨN ${this.hiddenQuestStep}/${HIDDEN_QUEST_STEPS.length}`);
-        this.showSubtitle(hStep.narration, hStep.speaker, 'science', 6.2);
         this.emitHud();
-        return;
+      } else {
+        sound.playBirdChirp();
+        this.spawnBurst(DRAGON_NEST.x, DRAGON_NEST.y - 14, '#bae6fd', 10, 'spark');
+        this.showSubtitle(
+          `Con rồng nhỏ khẽ rúc vào tay bạn... (${this.hiddenQuestStep}/${HIDDEN_QUEST_STEPS.length} mảnh hắc ám).`,
+          'RỒNG NHỎ',
+          'science',
+          4.2
+        );
+        this.emitHud();
       }
+      return;
     }
 
     // 3. Khai thác mỏ nguyên liệu (cho chế tạo kiểu Minecraft)
@@ -1488,8 +1615,8 @@ export class GameEngine {
   }
 
   private update(dt: number): void {
-    // Tạm dừng toàn bộ thế giới & quái vật khi bảng chọn ending Ngày 9 đang mở
-    if (this.screen === 'PLAYING' && this.choiceModal) {
+    // Tạm dừng toàn bộ thế giới & quái vật khi bảng chọn ending Ngày 9 hoặc tờ giấy gợi ý đang mở
+    if (this.screen === 'PLAYING' && (this.choiceModal || this.hiddenNoteOpen)) {
       sound.updateAmbience(dt, {
         day: this.day,
         isNight: this.isNight,
@@ -1717,9 +1844,13 @@ export class GameEngine {
     this.camX += (targetCamX - this.camX) * Math.min(1, dt * 6.5);
     this.camY += (targetCamY - this.camY) * Math.min(1, dt * 6.5);
 
-    // Cập nhật sinh vật, đèn pin, hạt hiệu ứng
+    // Cập nhật sinh vật, đèn pin, hạt hiệu ứng & sóng xung kích bùng nổ
     const chased = this.updateCreatures(dt);
     this.updateParticles(dt);
+    for (const sw of this.shardShockwaves) {
+      sw.age += dt;
+    }
+    this.shardShockwaves = this.shardShockwaves.filter((sw) => sw.age < sw.maxAge);
 
     // Dấu chân phai dần
     for (const m of this.footsteps) {
@@ -2043,6 +2174,18 @@ export class GameEngine {
           c.state = 'patrol';
         }
       }
+
+      // Vùng trú ẩn của con rồng nhỏ: tuyệt đối không quái vật nào được bước vào!
+      const dnDist = Math.hypot(c.x - DRAGON_NEST.x, c.y - DRAGON_NEST.y);
+      if (dnDist < DRAGON_NEST.safeRadius) {
+        const pushAng = Math.atan2(c.y - DRAGON_NEST.y, c.x - DRAGON_NEST.x);
+        c.x = clamp(DRAGON_NEST.x + Math.cos(pushAng) * (DRAGON_NEST.safeRadius + 24), 120, WORLD_WIDTH - 120);
+        c.y = clamp(DRAGON_NEST.y + Math.sin(pushAng) * (DRAGON_NEST.safeRadius + 24), 120, WORLD_HEIGHT - 120);
+        if (c.state === 'chase' || c.state === 'frenzy') {
+          c.state = 'retreat';
+          c.stateTimer = 2.0;
+        }
+      }
     }
 
     // Chế độ Ác mộng (Nightmare): khi đang chạy hoặc bị đuổi, quái có thể bất ngờ xuất hiện ngay trước mặt!
@@ -2070,6 +2213,10 @@ export class GameEngine {
 
   /** Quái vật bất ngờ chắn ngay trước mặt người chơi trong chế độ Ác mộng */
   private triggerNightmareAmbush(alreadyChased: boolean): void {
+    // Không bao giờ phục kích trong vùng trú ẩn của con rồng nhỏ!
+    if (Math.hypot(this.playerX - DRAGON_NEST.x, this.playerY - DRAGON_NEST.y) < DRAGON_NEST.safeRadius + 80) {
+      return;
+    }
     const candidates = this.creatures.filter((c) => {
       const d = Math.hypot(c.x - this.playerX, c.y - this.playerY);
       return d > 250 || c.state === 'vanished' || c.state === 'dormant';
@@ -2240,10 +2387,30 @@ export class GameEngine {
     drawFuelDrops(ctx, this.fuelDrops, this.elapsed);
     drawCollectibles(ctx, this.collectibles, this.elapsed);
 
-    // Đài đá tím của chuỗi nhiệm vụ ẩn (nằm ngoài tuyến chính để tự khám phá)
-    if (this.screen === 'PLAYING' && this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length) {
-      const hStep = HIDDEN_QUEST_STEPS[this.hiddenQuestStep];
-      drawHiddenBeacon(ctx, hStep.x, hStep.y, this.hiddenQuestStep, this.elapsed);
+    // Tờ giấy gợi ý ở căn cứ (chỉ xuất hiện Ngày 1–3, biến mất từ Ngày 4)
+    if (this.screen === 'PLAYING' && this.day <= 3) {
+      const nearNote = Math.hypot(this.playerX - HIDDEN_NOTE_POS.x, this.playerY - HIDDEN_NOTE_POS.y) < 76;
+      drawClueNote(ctx, HIDDEN_NOTE_POS.x, HIDDEN_NOTE_POS.y, this.elapsed, nearNote);
+    }
+
+    // Các mảnh hắc ám xuất hiện dần theo ngày (Ngày 3, 6, 9)
+    if (this.screen === 'PLAYING') {
+      HIDDEN_QUEST_STEPS.forEach((s, idx) => {
+        if (this.day >= s.unlockDay && !this.collectedHiddenShardIds.has(s.id)) {
+          drawHiddenBeacon(ctx, s.x, s.y, idx, this.elapsed);
+        }
+      });
+    }
+
+    // Con rồng nhỏ sống ở góc yên tĩnh không bóng quái vật
+    if (this.screen === 'PLAYING') {
+      drawBabyDragon(
+        ctx,
+        DRAGON_NEST.x,
+        DRAGON_NEST.y,
+        this.elapsed,
+        this.hiddenQuestStep >= HIDDEN_QUEST_STEPS.length
+      );
     }
 
     // Vẽ vòng sáng vàng của nhiệm vụ hiện tại (hoặc mỏ nguyên liệu gần nhất nếu thiếu đồ chế tạo!)
@@ -2272,6 +2439,27 @@ export class GameEngine {
     }
 
     drawParticles(ctx, this.particles);
+
+    // Sóng xung kích bùng nổ khi nhặt mảnh hắc ám
+    for (const sw of this.shardShockwaves) {
+      if (sw.age < 0) continue;
+      const p = sw.age / sw.maxAge;
+      const r = 12 + sw.maxR * Math.pow(p, 0.55);
+      ctx.save();
+      ctx.globalAlpha = (1 - p) * 0.9;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = Math.max(1.5, 14 * (1 - p));
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = sw.color;
+      ctx.globalAlpha = (1 - p) * 0.22;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, r * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.restore();
 
     // Bầu trời đổi màu ấm/xanh dần theo mức khôi phục khí quyển
@@ -2500,10 +2688,16 @@ export class GameEngine {
       const node = gh?.built
         ? this.harvestNodes.find((n) => n.ready && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 70)
         : undefined;
-      const hStep =
-        this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length
-          ? HIDDEN_QUEST_STEPS[this.hiddenQuestStep]
-          : undefined;
+      const hStep = HIDDEN_QUEST_STEPS.find(
+        (s) =>
+          this.day >= s.unlockDay &&
+          !this.collectedHiddenShardIds.has(s.id) &&
+          Math.hypot(this.playerX - s.x, this.playerY - s.y) < 88
+      );
+      const nearNote =
+        this.day <= 3 && Math.hypot(this.playerX - HIDDEN_NOTE_POS.x, this.playerY - HIDDEN_NOTE_POS.y) < 76;
+      const nearDragon =
+        Math.hypot(this.playerX - DRAGON_NEST.x, this.playerY - DRAGON_NEST.y) < 98;
       if (brokenLamp) {
         canAct = true;
         actionHint = 'SỬA THÁP ĐÈN';
@@ -2512,9 +2706,20 @@ export class GameEngine {
         canAct = true;
         actionHint = 'MỞ BÀN CHẾ TẠO';
         actionType = 'quest';
+      } else if (nearNote) {
+        canAct = true;
+        actionHint = 'ĐỌC GIẤY CŨ';
+        actionType = 'quest';
       } else if (hStep && Math.hypot(this.playerX - hStep.x, this.playerY - hStep.y) < 88) {
         canAct = true;
         actionHint = hStep.actionLabel;
+        actionType = 'quest';
+      } else if (nearDragon) {
+        canAct = true;
+        actionHint =
+          this.hiddenQuestStep >= HIDDEN_QUEST_STEPS.length
+            ? 'CHO RỒNG ĂN (3/3)'
+            : 'RỒNG NHỎ';
         actionType = 'quest';
       } else if (resNode) {
         canAct = true;
@@ -2607,11 +2812,12 @@ export class GameEngine {
       lightsOn: this.lightsOn,
       requiredCraftId: q.kind === 'craft' ? (q.requiredCraftId ?? null) : null,
       openCraftingTrigger: this.openCraftingTrigger,
-      hiddenQuestStep: this.hiddenQuestStep,
+      hiddenQuestStep: this.collectedHiddenShardIds.size,
       hiddenQuestHint:
-        this.hiddenQuestStep > 0 && this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length
-          ? HIDDEN_QUEST_STEPS[this.hiddenQuestStep - 1].hint
+        this.collectedHiddenShardIds.size > 0
+          ? `Mảnh hắc ám: ${this.collectedHiddenShardIds.size}/${HIDDEN_QUEST_STEPS.length}`
           : null,
+      hiddenNoteOpen: this.hiddenNoteOpen,
     };
 
     this.onHudUpdate(snapshot);

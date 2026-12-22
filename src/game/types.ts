@@ -296,6 +296,7 @@ export interface SaveData {
   endingBranch?: 'GOOD' | 'CHOICE' | 'SECRET' | null;
   branchQuestIndex?: number;
   hiddenQuestStep?: number;
+  collectedHiddenShardIds?: string[];
   timestamp: number;
 }
 
@@ -371,4 +372,5 @@ export interface HudSnapshot {
   openCraftingTrigger: number;
   hiddenQuestStep: number;
   hiddenQuestHint: string | null;
+  hiddenNoteOpen: boolean;
 }

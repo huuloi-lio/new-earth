@@ -31,6 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { MATERIALS, MATERIAL_LIST, getDifficultyConfig, type CraftRecipe } from '../game/crafting';
+import { HIDDEN_NOTE_LINES, HIDDEN_NOTE_TITLE } from '../game/quests';
 import type { AudioSettings, EndingType, HudSnapshot } from '../game/types';
 import { CraftingModal } from './CraftingModal';
 import { ENDING_META, EndingCutscene } from './EndingCutscene';
@@ -59,6 +60,7 @@ interface GameHUDProps {
   onToggleMute: () => void;
   onReturnMenu: () => void;
   onWatchEnding: (type: EndingType) => void;
+  onCloseHiddenNote: () => void;
 }
 
 export function GameHUD({
@@ -84,6 +86,7 @@ export function GameHUD({
   onToggleMute,
   onReturnMenu,
   onWatchEnding,
+  onCloseHiddenNote,
 }: GameHUDProps) {
   const [showLogs, setShowLogs] = useState(false);
   const [showAudio, setShowAudio] = useState(false);
@@ -608,6 +611,46 @@ export function GameHUD({
               className="accent-amber-500"
             />
           </label>
+        </div>
+      )}
+
+      {/* Bảng đọc tờ giấy gợi ý cũ ở căn cứ (Ngày 1–2) */}
+      {hud.hiddenNoteOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/72 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={onCloseHiddenNote}
+        >
+          <div
+            className="max-w-md w-full bg-[#f5e7c4] text-[#3a2614] border-4 border-[#926234] rounded-xl p-6 shadow-2xl relative text-left"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={onCloseHiddenNote}
+              className="absolute top-3 right-3 p-1.5 rounded-lg text-[#6b4423] hover:bg-[#e5cfa0] cursor-pointer"
+              title="Đóng"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="text-[11px] font-mono-data uppercase tracking-[0.2em] text-[#8a5a2b]">
+              Ghi chép nhặt được
+            </div>
+            <h3 className="font-display text-2xl font-bold mt-1 text-[#2c1a0a]">
+              {HIDDEN_NOTE_TITLE}
+            </h3>
+            <div className="mt-4 space-y-2.5 text-sm leading-relaxed italic font-medium text-[#3d2613]">
+              {HIDDEN_NOTE_LINES.map((line, idx) => (
+                <p key={idx}>{line}</p>
+              ))}
+            </div>
+            <div className="mt-6 flex justify-end">
+              <button
+                onClick={onCloseHiddenNote}
+                className="px-4 py-2 rounded-lg bg-[#6b4423] hover:bg-[#523318] text-amber-50 text-xs font-bold cursor-pointer"
+              >
+                Gấp lại (E / ESC)
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
