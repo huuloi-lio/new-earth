@@ -10,7 +10,7 @@ export type ScreenMode =
   | 'GAME_OVER'
   | 'ENDING';
 
-export type EndingType = 'GOOD' | 'BAD' | 'SECRET' | 'CHOICE';
+export type EndingType = 'GOOD' | 'BAD' | 'SECRET' | 'CHOICE' | 'HIDDEN';
 
 export type ZoneId =
   | 'base'
@@ -295,6 +295,7 @@ export interface SaveData {
   jumpscares?: number;
   endingBranch?: 'GOOD' | 'CHOICE' | 'SECRET' | null;
   branchQuestIndex?: number;
+  hiddenQuestStep?: number;
   timestamp: number;
 }
 
@@ -368,4 +369,6 @@ export interface HudSnapshot {
   lightsOn: boolean;
   requiredCraftId: string | null;
   openCraftingTrigger: number;
+  hiddenQuestStep: number;
+  hiddenQuestHint: string | null;
 }

@@ -347,7 +347,7 @@ export default function App() {
               className="w-full sm:w-auto px-5 py-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-500/45 text-amber-200 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
             >
               <Award className="w-4 h-4 text-amber-400" />
-              <span>Kết thúc ({hud.unlockedEndings.length}/4)</span>
+              <span>Kết thúc ({hud.unlockedEndings.length}/5)</span>
             </button>
           </div>
 

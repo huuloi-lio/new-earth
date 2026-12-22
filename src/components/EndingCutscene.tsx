@@ -4,6 +4,7 @@
  * - KẾT 2 (BAD): "TÍN HIỆU CUỐI CÙNG" — còi đỏ chớp giật, tia lửa điện, hành lang rượt đuổi, kính vỡ jumpscare, CCTV nhiễu sóng mạnh
  * - KẾT 3 (CHOICE): "GIẤC NGỦ VĨNH CỬU" — sóng đóng băng toàn bầu trời, hơi nước áp suất, mái vòm năng lượng, bão tuyết u sầu
  * - KẾT BÍ MẬT (SECRET): "VÒNG LẶP DI CƯ" — cổng lõi bùng tia năng lượng, xác tàu cổ điện từ, lốc ký ức sao trời, bình minh cực quang hòa giải
+ * - KẾT ẨN (HIDDEN): "CHÂN TRỜI THỨ HAI" — khe nứt tím rách không gian, bão tinh vân xoáy ngược, cầu ánh sáng mở sang Trái Đất song song
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -73,9 +74,21 @@ export const ENDING_META: Record<EndingType, EndingMeta> = {
     badgeClass: 'border-sky-500/60 bg-sky-950/50 text-sky-300',
     duration: 52,
   },
+  HIDDEN: {
+    id: 'HIDDEN',
+    code: 'KẾT ẨN',
+    title: 'CHÂN TRỜI THỨ HAI',
+    fullTitle: 'KẾT ẨN – CHÂN TRỜI THỨ HAI',
+    condition: 'Khám phá và kích hoạt đủ 3 đài đá tím ẩn giấu ngoài tuyến nhiệm vụ chính.',
+    summaryDesc:
+      'Vượt ngoài vòng lặp di cư, bạn đánh thức Khe Nứt Không Gian và bước qua cầu ánh sáng tím đến một Trái Đất song song nguyên vẹn chưa từng bị hủy diệt.',
+    accent: 'text-fuchsia-300',
+    badgeClass: 'border-fuchsia-500/60 bg-fuchsia-950/50 text-fuchsia-300',
+    duration: 50,
+  },
 };
 
-export const ENDING_ORDER: EndingType[] = ['GOOD', 'BAD', 'CHOICE', 'SECRET'];
+export const ENDING_ORDER: EndingType[] = ['GOOD', 'BAD', 'CHOICE', 'SECRET', 'HIDDEN'];
 
 interface CutsceneLine {
   start: number;
@@ -118,6 +131,14 @@ const ENDING_SCRIPTS: Record<EndingType, CutsceneLine[]> = {
     { start: 28, end: 36.5, text: 'Thay vì phong ấn, hai nền văn minh chọn hòa giải. Cây xanh mọc lên giữa những tàn tích cổ.', tone: 'calm' },
     { start: 36.5, end: 44, text: 'Chúng ta không tìm thấy một hành tinh mới.', tone: 'calm' },
     { start: 44, end: 52, text: 'Chúng ta tìm thấy chính mình, ở cuối con đường di cư.', tone: 'calm' },
+  ],
+  HIDDEN: [
+    { start: 0, end: 8.5, text: 'Ba đài đá tím cộng hưởng cùng một nhịp. Mặt đất rung chuyển dữ dội khi không gian nứt toạc.', tone: 'serious' },
+    { start: 8.5, end: 17.5, text: 'Mọi bản đồ, mọi tín hiệu radio đều im bặt. Không phải sóng từ tàu mẹ... đây là tiếng vọng từ một chiều không gian khác.', tone: 'whisper' },
+    { start: 17.5, end: 25.5, text: 'Bên trong khe nứt tím rực sáng là một hành tinh xanh thẳm — Trái Đất trước ngày sụp đổ.', tone: 'calm' },
+    { start: 25.5, end: 34, text: 'Bạn không bị mắc kẹt ở cuối hành trình. Bạn vừa tìm ra cánh cửa mà không một đoàn tàu nào từng ghi lại.', tone: 'serious' },
+    { start: 34, end: 42, text: 'Một bước qua ánh sáng... để bắt đầu lại từ nơi loài người chưa từng mắc sai lầm.', tone: 'calm' },
+    { start: 42, end: 50, text: 'Tạm biệt hành tinh cũ. Xin chào... chân trời thứ hai.', tone: 'calm' },
   ],
 };
 
@@ -231,7 +252,7 @@ export function EndingCutscene({
         if (t >= 26.5) once('c3', () => sound.playEndingChord('sad'));
         if (t >= 34.0) once('c4', () => { sound.playEndingChord('sad'); sound.playCinematicBoom(0.65); });
         if (t >= 43.0) once('c5', () => sound.playEndingChord('sad'));
-      } else {
+      } else if (endingType === 'SECRET') {
         // SECRET
         once('s0', () => { sound.playCinematicBoom(1.15); sound.playMetalDoor(); sound.playEndingChord('mystery'); });
         if (t >= 5.2) once('s0b', () => sound.playSealActivate());
@@ -240,6 +261,15 @@ export function EndingCutscene({
         if (t >= 28.0) once('s3', () => { sound.playEndingChord('hope'); sound.playBirdChirp(); });
         if (t >= 38.0) once('s4', () => { sound.playSealActivate(); sound.playEndingChord('mystery'); });
         if (t >= 45.0) once('s5', () => sound.playEndingChord('hope'));
+      } else {
+        // HIDDEN
+        once('h0', () => { sound.playCinematicBoom(1.25); sound.playSealActivate(); sound.playEndingChord('mystery'); });
+        if (t >= 4.4) once('h_static', () => sound.playRadioStatic(1.1, 0.2, 0));
+        if (t >= 8.5) once('h1', () => { sound.playBeaconPing(); sound.playEndingChord('mystery'); sound.playPsychologicalSting(0); });
+        if (t >= 17.5) once('h2', () => { sound.playFlareBoom(); sound.playCinematicBoom(1.1); sound.playSealActivate(); });
+        if (t >= 25.5) once('h3', () => { sound.playEndingChord('hope'); sound.playSealActivate(); });
+        if (t >= 34.0) once('h4', () => { sound.playCinematicBoom(0.9); sound.playEndingChord('hope'); sound.playBirdChirp(); });
+        if (t >= 42.5) once('h5', () => { sound.playEndingChord('hope'); sound.playSealActivate(); });
       }
 
       const canvas = canvasRef.current;
@@ -331,7 +361,9 @@ export function EndingCutscene({
                   ? 'bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.9)]'
                   : endingType === 'CHOICE'
                     ? 'bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.9)]'
-                    : 'bg-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.9)]'
+                    : endingType === 'SECRET'
+                      ? 'bg-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.9)]'
+                      : 'bg-fuchsia-400 shadow-[0_0_12px_rgba(232,121,249,0.95)]'
             }`}
             style={{ width: `${progressPct}%` }}
           />
@@ -356,8 +388,10 @@ function drawEndingFrame(
     drawBadEnding(ctx, w, h, t);
   } else if (type === 'CHOICE') {
     drawChoiceEnding(ctx, w, h, t);
-  } else {
+  } else if (type === 'SECRET') {
     drawSecretEnding(ctx, w, h, t);
+  } else {
+    drawHiddenEnding(ctx, w, h, t);
   }
   ctx.restore();
 
@@ -939,6 +973,203 @@ function drawSecretEnding(ctx: CanvasRenderingContext2D, w: number, h: number, t
         Math.min(1, (t - 37.5) / 2.2),
         t,
         false
+      );
+    }
+  }
+}
+
+/* ==================== KẾT ẨN: CHÂN TRỜI THỨ HAI ==================== */
+function drawHiddenEnding(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): void {
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  if (t < 17.5) {
+    // Pha 1: 3 đài đá tím đồng loạt nổ xung — khe nứt không gian xé toạc bầu trời
+    const p = t / 17.5;
+    applyShake(ctx, t < 1.6 || (t > 8.2 && t < 9.8) ? 15 : 3.2, t);
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#090218');
+    bg.addColorStop(0.55, '#1e0b3f');
+    bg.addColorStop(1, '#090414');
+    ctx.fillStyle = bg;
+    ctx.fillRect(-30, -30, w + 60, h + 60);
+
+    drawStars(ctx, w, h, t, 0.95);
+    drawFogBands(ctx, w, h, t, 'rgba(168,85,247,0.16)', 38);
+    drawLightRays(ctx, cx, cy, 18, Math.max(w, h) * 0.78, 'rgba(232,121,249,0.2)', t * 0.45);
+
+    // 3 trụ đá tím tỏa tia hội tụ vào tâm
+    const pillarPos = [
+      [w * 0.22, h * 0.72],
+      [w * 0.78, h * 0.72],
+      [cx, h * 0.84],
+    ];
+    for (const [px, py] of pillarPos) {
+      ctx.strokeStyle = 'rgba(232,121,249,0.75)';
+      ctx.lineWidth = 4 + Math.sin(t * 14) * 2;
+      ctx.beginPath();
+      ctx.moveTo(px, py - 24);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+      ctx.fillStyle = '#2e1065';
+      ctx.fillRect(px - 10, py - 34, 20, 40);
+      ctx.fillStyle = '#e879f9';
+      ctx.fillRect(px - 5, py - 30, 10, 26);
+    }
+
+    // Khe nứt xoáy mở rộng dần theo p
+    const riftW = 16 + p * 96 + Math.sin(t * 8) * 6;
+    const riftH = 60 + p * 170;
+    const riftGlow = ctx.createRadialGradient(cx, cy, 10, cx, cy, riftH * 1.15);
+    riftGlow.addColorStop(0, '#fdf4ff');
+    riftGlow.addColorStop(0.3, 'rgba(232,121,249,0.85)');
+    riftGlow.addColorStop(0.68, 'rgba(126,34,206,0.38)');
+    riftGlow.addColorStop(1, 'rgba(9,2,24,0)');
+    ctx.fillStyle = riftGlow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, riftH * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#140328';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, riftW, riftH, Math.sin(t * 0.7) * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f0abfc';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    if (t > 8.2) {
+      const mp = Math.min(1, (t - 8.2) / 5);
+      drawShockwave(ctx, cx, cy, mp, Math.hypot(w, h) * 0.78, '#e879f9', 10);
+      drawEmberBurst(ctx, cx, cy, mp, Math.min(w, h) * 0.68, '#f0abfc', '#38bdf8');
+      drawStaticNoise(ctx, w, h, Math.max(0, 0.25 - mp * 0.2));
+    }
+    if (p < 0.09) {
+      ctx.fillStyle = `rgba(240,171,252,${(1 - p / 0.09) * 0.85})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  } else {
+    // Pha 2: Cầu ánh sáng tím mở sang Trái Đất thứ hai xanh biếc rực sáng cực quang
+    const p = Math.min(1, (t - 17.5) / 14);
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#090320');
+    sky.addColorStop(0.45, '#3b0764');
+    sky.addColorStop(0.76, '#0c4a6e');
+    sky.addColorStop(1, '#022c22');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    drawStars(ctx, w, h * 0.75, t, 0.9);
+    drawAurora(ctx, w, h * 0.42, t, 'rgba(232,121,249,0.42)', 'rgba(56,189,248,0.34)');
+
+    // Chớp sáng chuyển cảnh khi bước qua khe nứt
+    if (t < 19.2) {
+      const fp = 1 - (t - 17.5) / 1.7;
+      ctx.fillStyle = `rgba(253,244,255,${fp * 0.92})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Trái Đất thứ hai lơ lửng phía chân trời
+    const planetY = h * (0.44 - p * 0.06);
+    const planetR = Math.min(w, h) * (0.16 + p * 0.04);
+    drawLightRays(ctx, cx, planetY, 16, planetR * 3.1, 'rgba(232,121,249,0.22)', t * 0.2);
+
+    const halo = ctx.createRadialGradient(cx, planetY, planetR * 0.75, cx, planetY, planetR * 1.45);
+    halo.addColorStop(0, 'rgba(125,211,252,0.55)');
+    halo.addColorStop(0.6, 'rgba(232,121,249,0.28)');
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, planetY, planetR * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, planetY, planetR, 0, Math.PI * 2);
+    ctx.clip();
+    const ocean = ctx.createRadialGradient(cx - planetR * 0.3, planetY - planetR * 0.3, 10, cx, planetY, planetR);
+    ocean.addColorStop(0, '#38bdf8');
+    ocean.addColorStop(0.65, '#0369a1');
+    ocean.addColorStop(1, '#082f49');
+    ctx.fillStyle = ocean;
+    ctx.fillRect(cx - planetR, planetY - planetR, planetR * 2, planetR * 2);
+
+    // Lục địa xanh trôi chậm
+    ctx.fillStyle = '#34d399';
+    const drift = Math.sin(t * 0.25) * 18;
+    ctx.beginPath();
+    ctx.ellipse(cx - planetR * 0.22 + drift, planetY - planetR * 0.1, planetR * 0.36, planetR * 0.2, 0.3, 0, Math.PI * 2);
+    ctx.ellipse(cx + planetR * 0.28 + drift, planetY + planetR * 0.18, planetR * 0.3, planetR * 0.22, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(cx - planetR, planetY - planetR * 0.42, planetR * 2, 10);
+    ctx.fillRect(cx - planetR, planetY + planetR * 0.32, planetR * 2, 8);
+    ctx.restore();
+
+    // Vòng cổng sao nghiêng bao quanh hành tinh
+    ctx.save();
+    ctx.translate(cx, planetY);
+    ctx.rotate(-0.18);
+    ctx.strokeStyle = 'rgba(240,171,252,0.72)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([22, 14]);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, planetR * 1.42, planetR * 0.38, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Cầu ánh sáng nối người chơi tiến thẳng về phía Trái Đất thứ hai
+    const bridgeGrad = ctx.createLinearGradient(cx, h, cx, planetY + planetR * 0.7);
+    bridgeGrad.addColorStop(0, 'rgba(232,121,249,0.75)');
+    bridgeGrad.addColorStop(0.55, 'rgba(168,85,247,0.48)');
+    bridgeGrad.addColorStop(1, 'rgba(125,211,252,0.18)');
+    ctx.fillStyle = bridgeGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 190, h);
+    ctx.lineTo(cx + 190, h);
+    ctx.lineTo(cx + 34, planetY + planetR * 0.72);
+    ctx.lineTo(cx - 34, planetY + planetR * 0.72);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bóng dáng phi hành gia bước đi trên cầu ánh sáng
+    const walkY = h * 0.86 - p * h * 0.14;
+    const walkS = 1.25 - p * 0.45;
+    ctx.save();
+    ctx.translate(cx, walkY);
+    ctx.scale(walkS, walkS);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-10, -40, 20, 40);
+    ctx.beginPath();
+    ctx.arc(0, -48, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f0abfc';
+    ctx.fillRect(-6, -52, 12, 6);
+    ctx.restore();
+
+    // Hạt sao tím & xanh bay ngược lên trời
+    for (let i = 0; i < 46; i++) {
+      const s = BURST_SEEDS[i];
+      const py = h - ((t * 58 + i * 27) % (h * 0.85));
+      const px = cx + Math.cos(s.angle + t * 0.4) * (w * 0.45 * s.phase + 25);
+      ctx.fillStyle = i % 3 === 0 ? '#f0abfc' : i % 3 === 1 ? '#7dd3fc' : '#fef08a';
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(px, py, s.size * 0.9, s.size * 0.9);
+    }
+    ctx.globalAlpha = 1;
+
+    if (t >= 35.5) {
+      drawShockwave(ctx, cx, h * 0.3, ((t - 35.5) % 4) / 4, w * 0.45, '#e879f9', 6);
+      drawEpicTitle(
+        ctx,
+        cx,
+        h * 0.28,
+        'NGOÀI MỌI VÒNG LẶP DI CƯ',
+        'KẾT ẨN – CHÂN TRỜI THỨ HAI',
+        '#e879f9',
+        Math.min(1, (t - 35.5) / 2.2),
+        t,
+        t < 37.2
       );
     }
   }

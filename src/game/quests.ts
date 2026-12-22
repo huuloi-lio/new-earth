@@ -963,3 +963,49 @@ export const SECRET_QUESTS: QuestDef[] = [
     narration: 'Hành tinh không hề thù địch... Chúng chỉ đang chờ con người quay về.',
   },
 ];
+
+export interface HiddenQuestStep {
+  id: string;
+  title: string;
+  hint: string;
+  actionLabel: string;
+  x: number;
+  y: number;
+  narration: string;
+  speaker: string;
+}
+
+/** Chuỗi 3 nhiệm vụ ẩn rải ngoài tuyến nhiệm vụ chính — hoàn thành mở khóa KẾT ẨN */
+export const HIDDEN_QUEST_STEPS: HiddenQuestStep[] = [
+  {
+    id: 'hq_1_crater',
+    title: 'Đài đá tím ở rìa Hố Thiên Thạch',
+    hint: 'Tín hiệu tím 1/3 · Lần theo xung năng lượng phía Bắc đến Hang Động Băng.',
+    actionLabel: 'CHẠM ĐÀI TÍM',
+    x: 965,
+    y: 2245,
+    speaker: 'TÍN HIỆU VÔ DANH',
+    narration: 'Bạn vô tình kích hoạt một trụ đá tím nằm khuất! Nó phát xung vang thẳng về phía Hang Động Băng...',
+  },
+  {
+    id: 'hq_2_cave',
+    title: 'Trụ cộng hưởng ẩn ở Hang Động Băng',
+    hint: 'Tín hiệu tím 2/3 · Mảnh khóa đã cộng hưởng! Tìm Khe Nứt cuối cùng ở rìa Tàn Tích.',
+    actionLabel: 'CỘNG HƯỞNG II',
+    x: 1955,
+    y: 430,
+    speaker: 'TÍN HIỆU VÔ DANH',
+    narration: 'Băng nứt ra, để lộ tọa độ bị xóa khỏi mọi máy tính! Cánh cổng cuối đang thức tỉnh tại rìa Tàn Tích Thành Phố Cũ.',
+  },
+  {
+    id: 'hq_3_ruins',
+    title: 'Cổng Khe Nứt Không Gian ở rìa Tàn Tích',
+    hint: 'Tín hiệu tím 3/3 · Cánh cổng đã mở hoàn toàn.',
+    actionLabel: 'MỞ KHE NỨT',
+    x: 2940,
+    y: 1715,
+    speaker: 'KHE NỨT KHÔNG GIAN',
+    narration: 'Tầng không gian rách toạc — một Trái Đất thứ hai đang gọi tên bạn...',
+  },
+];
+

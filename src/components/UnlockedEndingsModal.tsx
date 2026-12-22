@@ -25,7 +25,7 @@ export function UnlockedEndingsModal({
             <Award className="w-5 h-5 text-amber-400" />
             <div>
               <h3 className="font-display text-2xl font-bold text-slate-100">
-                Các kết thúc đã mở khóa ({unlocked.length}/4)
+                Các kết thúc đã mở khóa ({unlocked.length}/{ENDING_ORDER.length})
               </h3>
               <p className="text-xs text-slate-400">
                 Bấm vào kết thúc đã mở để xem lại cảnh kết điện ảnh đầy đủ.
@@ -80,7 +80,11 @@ export function UnlockedEndingsModal({
                 </div>
 
                 <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-                  {isUnlocked ? meta.summaryDesc : `Điều kiện: ${meta.condition}`}
+                  {isUnlocked
+                    ? meta.summaryDesc
+                    : id === 'HIDDEN'
+                      ? 'Điều kiện: Hoàn thành chuỗi nhiệm vụ ẩn rải ngoài tuyến đường chính...'
+                      : `Điều kiện: ${meta.condition}`}
                 </p>
               </div>
             );

@@ -1320,3 +1320,98 @@ export function drawFuelBeaconsOverlay(
     ctx.restore();
   }
 }
+
+/** Vẽ đài đá tím bí ẩn của chuỗi nhiệm vụ ẩn (phát sáng dịu để người khám phá tinh ý nhận ra) */
+export function drawHiddenBeacon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  step: number,
+  time: number
+): void {
+  const pulse = 0.55 + Math.sin(time * 3.4) * 0.3;
+  const hover = Math.sin(time * 2.6) * 4;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Vòng cổ ngữ tím mờ trên mặt đất
+  ctx.globalAlpha = 0.25 + pulse * 0.28;
+  ctx.strokeStyle = step === 2 ? '#e879f9' : '#a855f7';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 30 + Math.sin(time * 2.2) * 3, 14, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (step === 2) {
+    ctx.strokeStyle = '#c084fc';
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.ellipse(0, 6, 44 + Math.cos(time * 2.8) * 3, 20, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Hào quang phát ra từ tinh thể
+  const grad = ctx.createRadialGradient(0, -18 + hover, 4, 0, -18 + hover, 42);
+  grad.addColorStop(0, step === 2 ? 'rgba(232,121,249,0.55)' : 'rgba(168,85,247,0.45)');
+  grad.addColorStop(1, 'rgba(168,85,247,0)');
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, -18 + hover, 42, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Chân đế đá tối pixel-art
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#1e1b2e';
+  ctx.fillRect(-14, -4, 28, 12);
+  ctx.fillStyle = '#312e47';
+  ctx.fillRect(-10, -8, 20, 5);
+
+  // Thân đài đá / khe nứt không gian
+  if (step === 2) {
+    // Khe nứt thẳng đứng xoáy tím-hồng
+    ctx.fillStyle = '#3b0764';
+    ctx.beginPath();
+    ctx.ellipse(0, -24 + hover * 0.4, 15, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e879f9';
+    ctx.beginPath();
+    ctx.ellipse(0, -24 + hover * 0.4, 7 + Math.sin(time * 6) * 1.5, 21, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fdf4ff';
+    ctx.beginPath();
+    ctx.ellipse(0, -24 + hover * 0.4, 2.5, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Trụ tinh thể tím nổi lơ lửng
+    ctx.fillStyle = '#2e1065';
+    ctx.fillRect(-7, -36 + hover, 14, 28);
+    ctx.fillStyle = '#a855f7';
+    ctx.fillRect(-5, -34 + hover, 10, 22);
+    ctx.fillStyle = '#f0abfc';
+    ctx.fillRect(-2, -30 + hover, 4, 12);
+    // Đỉnh nhọn
+    ctx.fillStyle = '#c084fc';
+    ctx.beginPath();
+    ctx.moveTo(0, -45 + hover);
+    ctx.lineTo(-7, -36 + hover);
+    ctx.lineTo(7, -36 + hover);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Hạt bụi tím bay lên
+  for (let i = 0; i < 4; i++) {
+    const a = time * 1.8 + i * 1.57;
+    const py = -12 - ((time * 18 + i * 12) % 34);
+    const px = Math.cos(a) * 14;
+    ctx.fillStyle = i % 2 === 0 ? '#f0abfc' : '#a855f7';
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(px - 1.5, py, 3, 3);
+  }
+
+  ctx.restore();
+}
+

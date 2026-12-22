@@ -184,7 +184,7 @@ export function GameHUD({
               className="sm:col-span-2 w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/45 text-amber-200 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
             >
               <Award className="w-4 h-4 text-amber-400" />
-              <span>Xem các kết thúc đã mở khóa ({hud.unlockedEndings.length}/4)</span>
+              <span>Xem các kết thúc đã mở khóa ({hud.unlockedEndings.length}/5)</span>
             </button>
           </div>
         </div>
@@ -463,7 +463,7 @@ export function GameHUD({
       </div>
 
       {/* NHIỆM VỤ HIỆN TẠI DUY NHẤT */}
-      <div className="fixed top-20 md:top-20 left-1/2 -translate-x-1/2 z-20 max-w-md w-[calc(100%-24px)] pointer-events-none hidden sm:flex justify-center">
+      <div className="fixed top-20 md:top-20 left-1/2 -translate-x-1/2 z-20 max-w-md w-[calc(100%-24px)] pointer-events-none hidden sm:flex flex-col items-center">
         <div className="bg-[#0a1019]/86 border border-amber-500/45 rounded-xl px-4 py-2 text-center backdrop-blur-sm">
           <div className="text-[11px] text-amber-300/90 font-medium">
             {hud.currentZoneName} · Còn {hud.questDistance}m · {diff.name}
@@ -482,6 +482,11 @@ export function GameHUD({
             </div>
           )}
         </div>
+        {hud.hiddenQuestHint && (
+          <div className="mt-1.5 bg-[#190a2a]/88 border border-fuchsia-400/50 rounded-lg px-3 py-1 text-[11px] text-fuchsia-200 backdrop-blur-sm shadow-[0_0_16px_rgba(232,121,249,0.22)]">
+            {hud.hiddenQuestHint}
+          </div>
+        )}
       </div>
 
       {/* Banner chuyển chương / ngày */}

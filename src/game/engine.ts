@@ -14,7 +14,7 @@ import {
   type CraftRecipe,
 } from './crafting';
 import { drawJumpscare } from './jumpscare';
-import { CHOICE_QUESTS, QUESTS, SECRET_QUESTS, STORY_LOGS, TUTORIAL_STEPS } from './quests';
+import { CHOICE_QUESTS, HIDDEN_QUEST_STEPS, QUESTS, SECRET_QUESTS, STORY_LOGS, TUTORIAL_STEPS } from './quests';
 import { sound } from './sound';
 import {
   drawCollectibles,
@@ -27,6 +27,7 @@ import {
   drawFuelBeaconsOverlay,
   drawFuelDrops,
   drawHarvestNodes,
+  drawHiddenBeacon,
   drawLightingOverlay,
   drawParticles,
   drawPlayer,
@@ -173,6 +174,7 @@ export class GameEngine {
   private craftingModalOpen = false;
   private endingBranch: 'GOOD' | 'CHOICE' | 'SECRET' | null = null;
   private branchQuestIndex = 0;
+  private hiddenQuestStep = 0;
   private nightmareAmbushTimer = 9;
 
   // Hướng dẫn & phụ đề
@@ -229,7 +231,7 @@ export class GameEngine {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
           this.unlockedEndings = parsed.filter((e): e is EndingType =>
-            ['GOOD', 'BAD', 'CHOICE', 'SECRET'].includes(e)
+            ['GOOD', 'BAD', 'CHOICE', 'SECRET', 'HIDDEN'].includes(e)
           );
         }
       }
@@ -455,6 +457,7 @@ export class GameEngine {
     this.frenzyActive = false;
     this.endingBranch = null;
     this.branchQuestIndex = 0;
+    this.hiddenQuestStep = 0;
     this.nightmareAmbushTimer = 9;
     this.collectedLogIds.clear();
     this.unreadLogs = 0;
@@ -529,6 +532,7 @@ export class GameEngine {
         jumpscares: this.jumpscareCount,
         endingBranch: this.endingBranch,
         branchQuestIndex: this.branchQuestIndex,
+        hiddenQuestStep: this.hiddenQuestStep,
         timestamp: Date.now(),
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -563,6 +567,7 @@ export class GameEngine {
       this.jumpscareCount = data.jumpscares || 0;
       this.endingBranch = data.endingBranch ?? null;
       this.branchQuestIndex = data.branchQuestIndex ?? 0;
+      this.hiddenQuestStep = clamp(data.hiddenQuestStep ?? 0, 0, HIDDEN_QUEST_STEPS.length);
       this.collectedLogIds = new Set(data.collectedLogIds || []);
 
       const colSet = new Set(data.collectedIds || []);
@@ -771,6 +776,8 @@ export class GameEngine {
       }
       if (quest.kind === 'choice_terra' && quest.optionalChoice) {
         this.choiceModal = quest.optionalChoice;
+        this.keys.clear();
+        this.touchVec = { x: 0, y: 0 };
         this.emitHud();
         return;
       }
@@ -821,6 +828,31 @@ export class GameEngine {
       this.openCraftingTrigger += 1;
       this.emitHud();
       return;
+    }
+
+    // 2d. Kích hoạt đài đá tím bí ẩn của chuỗi nhiệm vụ ẩn (mở khóa KẾT ẨN)
+    if (this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length) {
+      const hStep = HIDDEN_QUEST_STEPS[this.hiddenQuestStep];
+      if (Math.hypot(this.playerX - hStep.x, this.playerY - hStep.y) < 88) {
+        this.spawnBurst(hStep.x, hStep.y - 16, '#e879f9', 26, 'seal');
+        this.shakeTimer = 0.5;
+        this.shakeIntensity = 6;
+        sound.playSealActivate();
+        this.hiddenQuestStep += 1;
+        this.saveProgress();
+        if (this.hiddenQuestStep >= HIDDEN_QUEST_STEPS.length) {
+          this.endingType = 'HIDDEN';
+          this.unlockEnding('HIDDEN');
+          this.isNight = false;
+          this.screen = 'ENDING';
+          this.emitHud();
+          return;
+        }
+        this.showBanner(`TÍN HIỆU ẨN ${this.hiddenQuestStep}/${HIDDEN_QUEST_STEPS.length}`);
+        this.showSubtitle(hStep.narration, hStep.speaker, 'science', 6.2);
+        this.emitHud();
+        return;
+      }
     }
 
     // 3. Khai thác mỏ nguyên liệu (cho chế tạo kiểu Minecraft)
@@ -1456,6 +1488,22 @@ export class GameEngine {
   }
 
   private update(dt: number): void {
+    // Tạm dừng toàn bộ thế giới & quái vật khi bảng chọn ending Ngày 9 đang mở
+    if (this.screen === 'PLAYING' && this.choiceModal) {
+      sound.updateAmbience(dt, {
+        day: this.day,
+        isNight: this.isNight,
+        chased: false,
+        lowHealth: this.health <= (this.maxHealth <= 3 ? 1 : 2),
+        raining: this.atmosphere >= 45 && !this.radiationStorm,
+        radiationStorm: this.radiationStorm,
+        oxygenDistanceFactor: 0,
+        blackout: this.blackout,
+        playing: false,
+      });
+      return;
+    }
+
     this.elapsed += dt;
 
     // Hiệu ứng tàu hạ cánh khi kết thúc tốt
@@ -2192,6 +2240,12 @@ export class GameEngine {
     drawFuelDrops(ctx, this.fuelDrops, this.elapsed);
     drawCollectibles(ctx, this.collectibles, this.elapsed);
 
+    // Đài đá tím của chuỗi nhiệm vụ ẩn (nằm ngoài tuyến chính để tự khám phá)
+    if (this.screen === 'PLAYING' && this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length) {
+      const hStep = HIDDEN_QUEST_STEPS[this.hiddenQuestStep];
+      drawHiddenBeacon(ctx, hStep.x, hStep.y, this.hiddenQuestStep, this.elapsed);
+    }
+
     // Vẽ vòng sáng vàng của nhiệm vụ hiện tại (hoặc mỏ nguyên liệu gần nhất nếu thiếu đồ chế tạo!)
     const quest = this.getCurrentQuest();
     const arrowTarget = this.getQuestArrowTarget(quest);
@@ -2446,6 +2500,10 @@ export class GameEngine {
       const node = gh?.built
         ? this.harvestNodes.find((n) => n.ready && Math.hypot(this.playerX - n.x, this.playerY - n.y) < 70)
         : undefined;
+      const hStep =
+        this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length
+          ? HIDDEN_QUEST_STEPS[this.hiddenQuestStep]
+          : undefined;
       if (brokenLamp) {
         canAct = true;
         actionHint = 'SỬA THÁP ĐÈN';
@@ -2453,6 +2511,10 @@ export class GameEngine {
       } else if (bench && Math.hypot(this.playerX - bench.x, this.playerY - bench.y) < 82) {
         canAct = true;
         actionHint = 'MỞ BÀN CHẾ TẠO';
+        actionType = 'quest';
+      } else if (hStep && Math.hypot(this.playerX - hStep.x, this.playerY - hStep.y) < 88) {
+        canAct = true;
+        actionHint = hStep.actionLabel;
         actionType = 'quest';
       } else if (resNode) {
         canAct = true;
@@ -2545,6 +2607,11 @@ export class GameEngine {
       lightsOn: this.lightsOn,
       requiredCraftId: q.kind === 'craft' ? (q.requiredCraftId ?? null) : null,
       openCraftingTrigger: this.openCraftingTrigger,
+      hiddenQuestStep: this.hiddenQuestStep,
+      hiddenQuestHint:
+        this.hiddenQuestStep > 0 && this.hiddenQuestStep < HIDDEN_QUEST_STEPS.length
+          ? HIDDEN_QUEST_STEPS[this.hiddenQuestStep - 1].hint
+          : null,
     };
 
     this.onHudUpdate(snapshot);
